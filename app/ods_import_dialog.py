@@ -8,6 +8,7 @@ from odf.table import Table, TableRow, TableCell, CoveredTableCell
 from odf.namespaces import OFFICENS, TABLENS
 from odf.text import P
 from PySide6.QtCore import Qt
+from .database import get_connection
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFileDialog,
     QTableWidget, QTableWidgetItem, QHeaderView, QCheckBox, QMessageBox
@@ -236,7 +237,6 @@ class OdsImportDialog(QDialog):
         self.import_button.setEnabled(matched > 0)
 
     def import_records(self):
-        from .database import get_connection
         imported = skipped = 0
         try:
             with get_connection() as conn:
