@@ -214,6 +214,33 @@ CREATE TABLE IF NOT EXISTS journal_payroll_transport (
     UNIQUE(year, month, employee_id)
 );
 
+
+CREATE TABLE IF NOT EXISTS employee_pay_settings (
+    employee_id INTEGER PRIMARY KEY REFERENCES employees(id) ON DELETE CASCADE,
+    calculation_basis TEXT NOT NULL DEFAULT '30' CHECK(calculation_basis IN ('30','actual_workdays')),
+    rest_days_json TEXT NOT NULL DEFAULT '[4]'
+);
+
+CREATE TABLE IF NOT EXISTS official_holidays (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    holiday_date TEXT NOT NULL UNIQUE,
+    holiday_name TEXT NOT NULL,
+    notes TEXT DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS overtime_entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    work_date TEXT NOT NULL,
+    overtime_hours REAL NOT NULL DEFAULT 0 CHECK(overtime_hours >= 0),
+    overtime_days REAL NOT NULL DEFAULT 0 CHECK(overtime_days >= 0),
+    day_type TEXT NOT NULL,
+    amount REAL NOT NULL DEFAULT 0 CHECK(amount >= 0),
+    notes TEXT DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_overtime_employee_date ON overtime_entries(employee_id, work_date);
+
 CREATE TABLE IF NOT EXISTS app_settings (
     setting_key TEXT PRIMARY KEY,
     setting_value TEXT NOT NULL
