@@ -1,7 +1,16 @@
 # PAYROLL DZ
 
-Application Windows de gestion de la paie pour les entreprises en Algérie.
+برنامج مكتبي أولي لتسيير أجور المؤسسات الخاصة في الجزائر.
 
-Source package: `PAYROLL_DZ_v0.2_source.zip`.
+## الحالة الحالية
+- الإصدار المصدر: 0.2 (نموذج أولي).
+- الواجهة: Python + PySide6.
+- قاعدة البيانات المستهدفة: PostgreSQL على شبكة LAN.
+- اللغات: العربية والفرنسية.
+- يتضمن الإصدار الأولي وحدة إدارة الموظفين ومخطط قاعدة البيانات.
 
-Version 0.2 — module initial de gestion des employés. Non validé pour la paie légale en production.
+## تنبيه
+هذا المشروع نموذج تطويري غير معتمد للاستخدام الفعلي في حساب الرواتب. لم يكتمل بعد محرك حساب الأجور والاقتطاعات وفق التشريع الجزائري، ولا ينبغي استخدامه لإصدار كشوف رواتب رسمية.
+
+## التشغيل
+راجع `README_AR.md` وتعليمات التثبيت في ملفات المشروع بعد رفعها.
