@@ -429,7 +429,7 @@ class ModulesDialog(QDialog):
         form.addWidget(QLabel("الشهر"))
         form.addWidget(self.pay_month)
         layout.addLayout(form)
-        note = QLabel("ينشئ البرنامج مسودة رواتب بعد ضبط نسب CNAS وشرائح IRG. لا يتم اعتماد أي كشف تلقائياً.")
+        note = QLabel("ينشئ البرنامج مسودة رواتب بعد ضبط نسب CNAS وشرائح IRG. تُخصم أقساط السلف المستحقة وتُسجل في سجل التسديد. لا يتم اعتماد أي كشف تلقائياً. احتسب الأشهر بالتسلسل الزمني.")
         note.setWordWrap(True)
         layout.addWidget(note)
         calculate = QPushButton("احتساب مسودة الرواتب")
@@ -498,6 +498,23 @@ class ModulesDialog(QDialog):
                     # Never alter an approved/closed employee payroll record.
                     if existing and existing["status"] != "مسودة":
                         continue
+                    # If this draft is recalculated, first reverse its previous
+                    # advance repayments so installments are not deducted twice.
+                    if existing:
+                        old_repayments = conn.execute(
+                            "SELECT advance_id, amount FROM advance_repayments WHERE payroll_record_id=?",
+                            (existing["id"],)
+                        ).fetchall()
+                        for old in old_repayments:
+                            conn.execute(
+                                "UPDATE advances SET remaining_amount=remaining_amount+? WHERE id=?",
+                                (old["amount"], old["advance_id"])
+                            )
+                        conn.execute(
+                            "DELETE FROM advance_repayments WHERE payroll_record_id=?",
+                            (existing["id"],)
+                        )
+
                     result = calculate_employee_pay(conn, employee["id"], on_date)
                     conn.execute(
                         """INSERT INTO payroll_records(period_id,employee_id,base_salary,bonuses,deductions,
@@ -525,6 +542,19 @@ class ModulesDialog(QDialog):
                                component_type,amount,cnas_included,taxable_included) VALUES(?,?,?,?,?,?,?)""",
                             (record["id"], item["code"], item["name"], item["type"], item["amount"],
                              int(item["cnas_included"]), int(item["taxable_included"]))
+                        )
+                    for repayment in result["advance_repayments"]:
+                        changed = conn.execute(
+                            """UPDATE advances SET remaining_amount=remaining_amount-?
+                               WHERE id=? AND remaining_amount>=?""",
+                            (repayment["amount"], repayment["advance_id"], repayment["amount"])
+                        ).rowcount
+                        if changed != 1:
+                            raise ValueError("تعذر تسجيل قسط السلفة بسبب تغير الرصيد. أعد المحاولة.")
+                        conn.execute(
+                            """INSERT INTO advance_repayments(advance_id,payroll_record_id,amount)
+                               VALUES(?,?,?)""",
+                            (repayment["advance_id"], record["id"], repayment["amount"])
                         )
                     results.append((employee, result))
             self.pay_table.setRowCount(len(results))
