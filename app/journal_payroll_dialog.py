@@ -1,10 +1,13 @@
 """Monthly payroll journal based on JOURNAL DE PAIE 2026.ods."""
 from decimal import Decimal
-from PySide6.QtCore import Qt, QSignalBlocker
+from html import escape
+from PySide6.QtCore import Qt, QSignalBlocker, QDate
+from PySide6.QtGui import QTextDocument, QFont, QPageSize, QPageLayout
+from PySide6.QtPrintSupport import QPrinter
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QComboBox,
     QSpinBox, QTableWidget, QTableWidgetItem, QHeaderView, QMessageBox,
-    QAbstractItemView, QInputDialog
+    QAbstractItemView, QInputDialog, QFileDialog
 )
 from .database import get_connection
 
@@ -112,9 +115,12 @@ class JournalPayrollDialog(QDialog):
         footer.addStretch()
         save = QPushButton("حفظ سجل القسم")
         save.clicked.connect(self.save_month)
+        pdf = QPushButton("تصدير PDF")
+        pdf.clicked.connect(self.export_pdf)
         close = QPushButton("إغلاق")
         close.clicked.connect(self.accept)
         footer.addWidget(save)
+        footer.addWidget(pdf)
         footer.addWidget(close)
         root.addLayout(footer)
 
@@ -271,6 +277,87 @@ class JournalPayrollDialog(QDialog):
             f"NET A PAYER المدخل ({net_entered}): {net_total:,.2f} دج | "
             f"التسبيقات: {advance_total:,.2f} دج"
         )
+
+    def export_pdf(self):
+        year, month = self.year.value(), self.month.currentData()
+        month_name = self.month.currentText()
+        section = self.section.currentData()
+        section_name = "النقل" if section == "TRANSPORT" else "الأجور الرئيسية"
+        default_name = f"PAYROLL-DZ-{year}-{month:02d}-{section}.pdf"
+        path, _ = QFileDialog.getSaveFileName(
+            self, "حفظ كشف الرواتب PDF", default_name, "PDF (*.pdf)"
+        )
+        if not path:
+            return
+        if not path.lower().endswith(".pdf"):
+            path += ".pdf"
+
+        with get_connection() as conn:
+            organization = conn.execute("SELECT name FROM organization WHERE id=1").fetchone()
+        organization_name = organization["name"] if organization else "PAYROLL DZ"
+
+        body_rows = []
+        rest_total = 0.0
+        net_total = 0.0
+        net_entered = 0
+        advance_total = 0.0
+        for row in range(self.table.rowCount()):
+            cells = [self.table.item(row, col).text() if self.table.item(row, col) else "" for col in range(12)]
+            try:
+                rest_total += float(cells[9].replace(" ", "").replace(",", "."))
+                advance_total += float(cells[7].replace(" ", "").replace(",", ".") or 0)
+                if cells[10].strip():
+                    net_total += float(cells[10].replace(" ", "").replace(",", "."))
+                    net_entered += 1
+            except ValueError:
+                pass
+            body_rows.append(
+                "<tr>" + "".join(f"<td>{escape(value) if value else '—'}</td>" for value in cells) + "</tr>"
+            )
+
+        headers = [
+            "الرقم", "الموظف", "الراتب", "الغياب", "الحضور", "قيمة اليوم",
+            "الراتب المستحق", "التسبيق", "الإضافي", "RESTE", "NET A PAYER", "ملاحظات"
+        ]
+        header_html = "".join(f"<th>{escape(value)}</th>" for value in headers)
+        html_doc = f"""<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head><meta charset="utf-8">
+<style>
+@page {{ size: A4 landscape; margin: 12mm; }}
+body {{ font-family: Arial, 'Segoe UI', sans-serif; direction: rtl; color: #263640; }}
+h1 {{ text-align: center; color: #21465B; font-size: 20pt; margin-bottom: 3px; }}
+h2 {{ text-align: center; font-size: 13pt; margin-top: 4px; }}
+.meta {{ text-align: center; color: #566873; margin-bottom: 12px; }}
+table {{ width: 100%; border-collapse: collapse; font-size: 8pt; }}
+th {{ background: #E4EDF1; color: #21465B; padding: 6px 4px; border: 1px solid #C8D3D9; }}
+td {{ padding: 5px 3px; border: 1px solid #D8E0E4; text-align: center; }}
+tr:nth-child(even) {{ background: #F5F8F9; }}
+.summary {{ margin-top: 12px; border: 1px solid #C8D3D9; padding: 8px; font-size: 10pt; }}
+</style></head>
+<body>
+<h1>{escape(organization_name)}</h1>
+<h2>كشف الرواتب الشهري — {escape(month_name)} {year}</h2>
+<div class="meta">القسم: {escape(section_name)} | تاريخ التصدير: {QDate.currentDate().toString("yyyy-MM-dd")}</div>
+<table><thead><tr>{header_html}</tr></thead><tbody>{''.join(body_rows)}</tbody></table>
+<div class="summary">
+<strong>عدد الموظفين:</strong> {self.table.rowCount()}　
+<strong>إجمالي RESTE:</strong> {rest_total:,.2f} دج　
+<strong>إجمالي NET A PAYER المدخل ({net_entered}):</strong> {net_total:,.2f} دج　
+<strong>إجمالي التسبيقات:</strong> {advance_total:,.2f} دج
+</div>
+</body></html>"""
+
+        printer = QPrinter(QPrinter.HighResolution)
+        printer.setOutputFormat(QPrinter.PdfFormat)
+        printer.setOutputFileName(path)
+        printer.setPageSize(QPageSize(QPageSize.A4))
+        printer.setPageOrientation(QPageLayout.Landscape)
+        document = QTextDocument()
+        document.setDefaultFont(QFont("Arial", 8))
+        document.setHtml(html_doc)
+        document.print(printer)
+        QMessageBox.information(self, "تصدير PDF", f"تم إنشاء كشف الرواتب:\n{path}")
 
     def save_month(self):
         year, month = self.year.value(), self.month.currentData()
