@@ -206,6 +206,7 @@ class JournalPayrollDialog(QDialog):
         if not ok or not chosen:
             return
         employee = available[labels.index(chosen)]
+        blocker = QSignalBlocker(self.table)
         row = self.table.rowCount()
         self.table.insertRow(row)
         values = [
@@ -218,6 +219,7 @@ class JournalPayrollDialog(QDialog):
             if col not in self.INPUT_COLUMNS:
                 item.setFlags(item.flags() & ~Qt.ItemIsEditable)
             self.table.setItem(row, col, item)
+        del blocker
         self.recalculate_row(self.table.item(row, 3))
 
     def recalculate_row(self, item):
@@ -250,18 +252,24 @@ class JournalPayrollDialog(QDialog):
             self.recalculate_row(self.table.item(row, 3))
 
     def update_summary(self):
+        rest_total = 0.0
         net_total = 0.0
+        net_entered = 0
         advance_total = 0.0
         for row in range(self.table.rowCount()):
             try:
+                rest_total += float(self.table.item(row, 9).text().replace(" ", "").replace(",", "."))
                 net_text = self.table.item(row, 10).text().strip()
-                net_total += float(net_text.replace(" ", "").replace(",", ".")) if net_text else float(self.table.item(row, 9).text().replace(" ", "").replace(",", "."))
+                if net_text:
+                    net_total += float(net_text.replace(" ", "").replace(",", "."))
+                    net_entered += 1
                 advance_total += _number(self.table.item(row, 7))
             except (ValueError, AttributeError):
                 continue
         self.summary.setText(
-            f"الموظفون: {self.table.rowCount()} | إجمالي الصافي: {net_total:,.2f} دج | "
-            f"إجمالي التسبيقات: {advance_total:,.2f} دج"
+            f"الموظفون: {self.table.rowCount()} | إجمالي RESTE: {rest_total:,.2f} دج | "
+            f"NET A PAYER المدخل ({net_entered}): {net_total:,.2f} دج | "
+            f"التسبيقات: {advance_total:,.2f} دج"
         )
 
     def save_month(self):
