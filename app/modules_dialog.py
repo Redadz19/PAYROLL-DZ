@@ -76,7 +76,7 @@ class ModulesDialog(QDialog):
         for label, widget in [
             ("الموظف", self.att_employee), ("التاريخ", self.att_date),
             ("الحالة", self.att_status), ("ساعات العمل", self.att_hours),
-            ("الساعات الإضافية", self.att_overtime), ("ملاحظات", self.att_notes)
+            ("الساعات الإضافية", self.att_overtime), ("أيام الغياب (0.5 أو 1)", self.att_absence), ("ملاحظات", self.att_notes)
         ]:
             form.addRow(label, widget)
         layout.addLayout(form)
@@ -99,7 +99,7 @@ class ModulesDialog(QDialog):
                    VALUES(?,?,?,?,?,?)
                    ON CONFLICT(employee_id,work_date) DO UPDATE SET
                    status=excluded.status,hours_worked=excluded.hours_worked,
-                   overtime_hours=excluded.overtime_hours,notes=excluded.notes""",
+                   overtime_hours=excluded.overtime_hours,absence_days=excluded.absence_days,notes=excluded.notes""",
                 (employee_id, self.att_date.date().toString("yyyy-MM-dd"),
                  self.att_status.currentText(), self.att_hours.value(),
                  self.att_overtime.value(), self.att_notes.text().strip())
