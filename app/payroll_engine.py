@@ -33,10 +33,25 @@ def _active_brackets(conn, code, on_date):
     ).fetchall()
     if not rows:
         raise MissingPayrollRule(f"جدول الشرائح غير مضبوط: {code}")
-    return [
+    brackets = [
         (float(r["lower_bound"]), None if r["upper_bound"] is None else float(r["upper_bound"]), float(r["rate"]))
         for r in rows
     ]
+    # Reject ambiguous tax tables instead of silently under/over-calculating.
+    if brackets[0][0] != 0:
+        raise ValueError("يجب أن تبدأ شرائح IRG من الصفر.")
+    for index, (lower, upper, rate) in enumerate(brackets):
+        if rate < 0 or rate > 100:
+            raise ValueError("نسبة شريحة IRG يجب أن تكون بين 0 و100.")
+        if upper is None and index != len(brackets) - 1:
+            raise ValueError("الشريحة المفتوحة يجب أن تكون الأخيرة.")
+        if index < len(brackets) - 1:
+            next_lower = brackets[index + 1][0]
+            if upper is None or upper != next_lower:
+                raise ValueError("شرائح IRG يجب أن تكون متصلة دون فجوات أو تداخل.")
+    if brackets[-1][1] is not None:
+        raise ValueError("يجب أن تكون الشريحة الأخيرة مفتوحة دون حد أعلى.")
+    return brackets
 
 
 def progressive_tax(amount, brackets):
