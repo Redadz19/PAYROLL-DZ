@@ -63,7 +63,7 @@ jobs:
             sha256 = $hash
             changelog = "تحديث PAYROLL DZ الإصدار $version"
           } | ConvertTo-Json
-          $manifest | Set-Content -Encoding utf8 PAYROLL-DZ-Update.json
+          [System.IO.File]::WriteAllText("PAYROLL-DZ-Update.json", $manifest, [System.Text.UTF8Encoding]::new($false))
           Copy-Item $installer.FullName PAYROLL-DZ-Setup.exe
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
