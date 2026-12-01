@@ -1,113 +1,146 @@
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QLabel, QPushButton, QFrame, QStackedWidget, QMessageBox
-from .settings import APP_LANGUAGE
-from .employees_page import EmployeesPage
-
-T = {
-    "ar": {"subtitle":"نظام تسيير الأجور","dashboard":"لوحة القيادة","employees":"الموظفون","payroll":"إعداد الرواتب","payslips":"كشوف الرواتب","attendance":"الحضور والغيابات","reports":"التقارير","users":"المستخدمون والصلاحيات","settings":"الإعدادات","welcome":"مرحباً بك في PAYROLL DZ","intro":"تسيير أجور المؤسسات الخاصة — الجزائر","warning":"نسخة تطويرية — محرك الحساب القانوني غير مفعّل","language":"Français","later":"سيتم تطوير هذه الوحدة لاحقاً."},
-    "fr": {"subtitle":"Gestion de la paie","dashboard":"Tableau de bord","employees":"Employés","payroll":"Préparation de la paie","payslips":"Bulletins de paie","attendance":"Présence et absences","reports":"Rapports","users":"Utilisateurs et rôles","settings":"Paramètres","welcome":"Bienvenue dans PAYROLL DZ","intro":"Gestion de la paie des entreprises privées — Algérie","warning":"Version de développement — calcul légal non activé","language":"العربية","later":"Ce module sera développé ultérieurement."}
-}
+from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel,
+    QPushButton, QLineEdit, QTableWidget, QTableWidgetItem, QHeaderView,
+    QMessageBox, QFileDialog, QInputDialog)
+from .database import get_connection, backup_database, DB_PATH
+from .employee_dialog import EmployeeDialog
 
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.lang = APP_LANGUAGE if APP_LANGUAGE in T else "ar"
-        self.t = T[self.lang]
-        self.setWindowTitle("PAYROLL DZ")
-        self.resize(1300, 800)
-        self.setMinimumSize(1080, 700)
-        self.setLayoutDirection(Qt.RightToLeft if self.lang == "ar" else Qt.LeftToRight)
-        self.build()
+        self.setWindowTitle("PAYROLL DZ — تسيير الأجور")
+        self.resize(1250, 780)
+        self.setMinimumSize(950, 620)
+        self.setLayoutDirection(Qt.RightToLeft)
+        root = QWidget()
+        self.setCentralWidget(root)
+        layout = QVBoxLayout(root)
+        header = QHBoxLayout()
+        title = QLabel("PAYROLL DZ")
+        title.setStyleSheet("font-size:24px;font-weight:700;color:#21465B")
+        self.org_label = QLabel("نظام تسيير الأجور")
+        header.addWidget(title)
+        header.addStretch()
+        header.addWidget(self.org_label)
+        layout.addLayout(header)
+        actions = QHBoxLayout()
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("ابحث بالاسم أو الرقم المهني...")
+        self.search.textChanged.connect(self.load_employees)
+        add_btn = QPushButton("+ إضافة موظف")
+        add_btn.clicked.connect(self.add_employee)
+        edit_btn = QPushButton("تعديل")
+        edit_btn.clicked.connect(self.edit_employee)
+        backup_btn = QPushButton("نسخ احتياطي")
+        backup_btn.clicked.connect(self.backup)
+        org_btn = QPushButton("بيانات المؤسسة")
+        org_btn.clicked.connect(self.set_organization)
+        for w in (self.search, add_btn, edit_btn, backup_btn, org_btn):
+            actions.addWidget(w)
+        layout.addLayout(actions)
+        self.table = QTableWidget(0, 7)
+        self.table.setHorizontalHeaderLabels(["الرقم المهني", "الاسم", "اللقب", "المنصب", "تاريخ التوظيف", "الأجر الأساسي", "الحالة"])
+        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SingleSelection)
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.table.doubleClicked.connect(self.edit_employee)
+        layout.addWidget(self.table)
+        self.statusBar().showMessage(f"قاعدة البيانات المحلية: {DB_PATH}")
+        self.setStyleSheet("""
+            QMainWindow,QWidget{background:#F2F5F7;color:#263640;font-family:'Segoe UI';font-size:10pt}
+            QLineEdit{background:white;border:1px solid #CCD6DC;border-radius:6px;padding:9px}
+            QPushButton{background:white;border:1px solid #C8D3D9;border-radius:6px;padding:9px 14px}
+            QPushButton:hover{background:#E5EEF2}
+            QTableWidget{background:white;border:1px solid #DCE3E7;gridline-color:#EDF1F3}
+            QHeaderView::section{background:#E4EDF1;padding:9px;border:0;font-weight:600}
+        """)
+        self.ensure_organization()
+        self.load_employees()
 
-    def build(self):
-        central = QWidget()
-        self.setCentralWidget(central)
-        outer = QHBoxLayout(central)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
-        sidebar_widget = QFrame()
-        sidebar_widget.setObjectName("sidebar")
-        sidebar_widget.setFixedWidth(245)
-        sidebar = QVBoxLayout(sidebar_widget)
-        sidebar.setContentsMargins(16, 22, 16, 18)
-        brand = QLabel("◈ PAYROLL DZ")
-        brand.setObjectName("brand")
-        sidebar.addWidget(brand)
-        subtitle = QLabel(self.t["subtitle"])
-        subtitle.setObjectName("sideSubtitle")
-        sidebar.addWidget(subtitle)
-        sidebar.addSpacing(20)
-        self.stack = QStackedWidget()
-        keys = ["dashboard", "employees", "payroll", "payslips", "attendance", "reports", "users", "settings"]
-        for index, key in enumerate(keys):
-            self.stack.addWidget(EmployeesPage() if key == "employees" else self.make_page(key))
-            button = QPushButton(self.t[key])
-            button.setObjectName("navButton")
-            button.clicked.connect(lambda checked=False, i=index: self.stack.setCurrentIndex(i))
-            sidebar.addWidget(button)
-        sidebar.addStretch()
-        language_button = QPushButton(self.t["language"])
-        language_button.setObjectName("languageButton")
-        language_button.clicked.connect(lambda: QMessageBox.information(self, "PAYROLL DZ", "غيّر APP_LANGUAGE في ملف .env إلى ar أو fr ثم أعد التشغيل."))
-        sidebar.addWidget(language_button)
-        content = QWidget()
-        content.setObjectName("content")
-        content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(28, 24, 28, 22)
-        content_layout.addWidget(self.stack)
-        outer.addWidget(sidebar_widget)
-        outer.addWidget(content, 1)
-        self.setStyleSheet(STYLE)
-
-    def make_page(self, key):
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        heading = QLabel(self.t["welcome"] if key == "dashboard" else self.t[key])
-        heading.setObjectName("pageTitle")
-        layout.addWidget(heading)
-        if key == "dashboard":
-            intro = QLabel(self.t["intro"])
-            intro.setObjectName("muted")
-            layout.addWidget(intro)
-            cards = QHBoxLayout()
-            for label, value in [("عدد الموظفين", "30–100"), ("فترة الرواتب", "—"), ("قاعدة البيانات", "PostgreSQL / LAN")]:
-                frame = QFrame()
-                frame.setObjectName("metricCard")
-                box = QVBoxLayout(frame)
-                caption = QLabel(label); caption.setObjectName("muted")
-                metric = QLabel(value); metric.setObjectName("metricValue")
-                box.addWidget(caption); box.addWidget(metric)
-                cards.addWidget(frame)
-            layout.addLayout(cards)
-            layout.addStretch()
-            warning = QLabel(self.t["warning"])
-            warning.setObjectName("warning")
-            layout.addWidget(warning)
+    def ensure_organization(self):
+        with get_connection() as conn:
+            row = conn.execute("SELECT name FROM organization WHERE id=1").fetchone()
+        if not row:
+            self.set_organization(first=True)
         else:
-            note = QLabel(self.t["later"])
-            note.setObjectName("muted")
-            layout.addWidget(note)
-            layout.addStretch()
-        return page
+            self.org_label.setText(row["name"])
 
-STYLE = '''
-QMainWindow{background:#F3F5F7}
-QWidget{font-family:"Segoe UI","Arial";font-size:10pt;color:#24313B}
-#sidebar{background:#1E3442}
-#brand{color:white;font-size:21pt;font-weight:700}
-#sideSubtitle{color:#B8C7D0}
-#navButton{text-align:left;color:#E7EEF2;background:transparent;border:0;padding:12px;border-radius:7px}
-#navButton:hover{background:#304B5B}
-#languageButton{color:white;background:#304B5B;padding:9px;border-radius:7px}
-#content{background:#F3F5F7}
-#pageTitle{font-size:22pt;font-weight:700;color:#1D303D}
-#muted{color:#74818A}
-#metricCard{background:white;border:1px solid #E2E7EB;border-radius:10px;padding:12px;min-height:110px}
-#metricValue{font-size:18pt;font-weight:700;color:#1D5268}
-#warning{color:#805B16;background:#FFF4D8;padding:11px;border-radius:7px}
-QLineEdit,QComboBox,QDateEdit,QDoubleSpinBox{background:white;border:1px solid #D6DEE4;border-radius:6px;padding:7px}
-QPushButton{padding:8px 12px;border:1px solid #D3DCE2;border-radius:6px;background:white}
-#primaryButton{color:white;background:#1E7185;border:0}
-QTableWidget{background:white;border:1px solid #E0E6EA;gridline-color:#EDF0F2}
-QHeaderView::section{background:#EAF0F3;padding:9px;border:0}
-'''
+    def set_organization(self, first=False):
+        with get_connection() as conn:
+            row = conn.execute("SELECT name FROM organization WHERE id=1").fetchone()
+        name, ok = QInputDialog.getText(self, "بيانات المؤسسة", "اسم المؤسسة:", text=row["name"] if row else "")
+        if not ok:
+            if first:
+                QMessageBox.information(self, "إعداد أول تشغيل", "يمكنك إدخال بيانات المؤسسة لاحقاً من زر بيانات المؤسسة.")
+            return
+        if not name.strip():
+            QMessageBox.warning(self, "بيانات ناقصة", "اسم المؤسسة مطلوب.")
+            return
+        with get_connection() as conn:
+            conn.execute("INSERT INTO organization(id,name) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name", (name.strip(),))
+        self.org_label.setText(name.strip())
+
+    def load_employees(self):
+        query = self.search.text().strip() if hasattr(self, "search") else ""
+        pattern = f"%{query}%"
+        with get_connection() as conn:
+            rows = conn.execute("""SELECT * FROM employees WHERE ?='' OR employee_number LIKE ?
+                OR first_name LIKE ? OR last_name LIKE ? ORDER BY employee_number""",
+                (query, pattern, pattern, pattern)).fetchall()
+        self.table.setRowCount(len(rows))
+        for i, r in enumerate(rows):
+            vals = [r["employee_number"], r["first_name"], r["last_name"], r["job_title"],
+                    r["hire_date"], f'{r["base_salary"]:,.2f}', r["status"]]
+            for col, val in enumerate(vals):
+                self.table.setItem(i, col, QTableWidgetItem(str(val or "")))
+        self.statusBar().showMessage(f"عدد الموظفين: {len(rows)} | قاعدة البيانات محفوظة محلياً")
+
+    def add_employee(self):
+        dialog = EmployeeDialog(parent=self)
+        if dialog.exec():
+            try:
+                with get_connection() as conn:
+                    conn.execute("""INSERT INTO employees(employee_number,first_name,last_name,first_name_fr,
+                        last_name_fr,national_id,social_security_number,hire_date,job_title,base_salary)
+                        VALUES(?,?,?,?,?,?,?,?,?,?)""", dialog.values())
+                self.load_employees()
+            except Exception as exc:
+                QMessageBox.critical(self, "تعذر حفظ الموظف", str(exc))
+
+    def selected_id(self):
+        row = self.table.currentRow()
+        if row < 0:
+            return None
+        number = self.table.item(row, 0).text()
+        with get_connection() as conn:
+            found = conn.execute("SELECT id FROM employees WHERE employee_number=?", (number,)).fetchone()
+        return found["id"] if found else None
+
+    def edit_employee(self):
+        ident = self.selected_id()
+        if ident is None:
+            QMessageBox.information(self, "تحديد موظف", "حدد موظفاً أولاً.")
+            return
+        with get_connection() as conn:
+            employee = conn.execute("SELECT * FROM employees WHERE id=?", (ident,)).fetchone()
+        dialog = EmployeeDialog(employee, self)
+        if dialog.exec():
+            try:
+                with get_connection() as conn:
+                    conn.execute("""UPDATE employees SET employee_number=?,first_name=?,last_name=?,first_name_fr=?,
+                        last_name_fr=?,national_id=?,social_security_number=?,hire_date=?,job_title=?,base_salary=?,
+                        updated_at=CURRENT_TIMESTAMP WHERE id=?""", dialog.values() + (ident,))
+                self.load_employees()
+            except Exception as exc:
+                QMessageBox.critical(self, "تعذر تحديث الموظف", str(exc))
+
+    def backup(self):
+        path, _ = QFileDialog.getSaveFileName(self, "حفظ نسخة احتياطية", "PAYROLL-DZ-backup.sqlite3", "SQLite (*.sqlite3 *.db)")
+        if not path:
+            return
+        try:
+            backup_database(path)
+            QMessageBox.information(self, "النسخ الاحتياطي", "تم إنشاء النسخة الاحتياطية بنجاح.")
+        except Exception as exc:
+            QMessageBox.critical(self, "فشل النسخ الاحتياطي", str(exc))

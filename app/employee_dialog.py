@@ -1,44 +1,63 @@
-from PySide6.QtWidgets import QDialog, QFormLayout, QLineEdit, QComboBox, QDoubleSpinBox, QDateEdit, QDialogButtonBox, QMessageBox
+from PySide6.QtWidgets import (QDialog, QFormLayout, QLineEdit, QDoubleSpinBox,
+    QDateEdit, QDialogButtonBox, QMessageBox)
 from PySide6.QtCore import QDate
 
 class EmployeeDialog(QDialog):
-    def __init__(self, departments, employee=None, parent=None):
+    def __init__(self, employee=None, parent=None):
         super().__init__(parent)
         self.setWindowTitle("بيانات الموظف")
-        self.setMinimumWidth(490)
+        self.setMinimumWidth(420)
         form = QFormLayout(self)
-        self.number = QLineEdit(); self.ar_first = QLineEdit(); self.ar_last = QLineEdit()
-        self.fr_first = QLineEdit(); self.fr_last = QLineEdit()
-        self.national_id = QLineEdit(); self.social = QLineEdit()
-        self.hire = QDateEdit(); self.hire.setCalendarPopup(True); self.hire.setDisplayFormat("yyyy-MM-dd"); self.hire.setDate(QDate.currentDate())
-        self.contract = QComboBox()
-        for label, value in [("غير محدد", ""), ("دائم / CDI", "CDI"), ("محدد المدة / CDD", "CDD"), ("جزئي", "PART_TIME")]: self.contract.addItem(label, value)
-        self.job = QLineEdit(); self.department = QComboBox(); self.department.addItem("بدون قسم", None)
-        for ident, name in departments: self.department.addItem(name, str(ident))
-        self.bank = QLineEdit(); self.account = QLineEdit(); self.salary = QDoubleSpinBox(); self.salary.setRange(0, 999999999); self.salary.setDecimals(2); self.salary.setSuffix(" دج")
-        self.status = QComboBox()
-        for label, value in [("نشط", "active"), ("معلّق", "suspended"), ("منتهية العلاقة", "terminated")]: self.status.addItem(label, value)
-        fields = [("الرقم المهني *", self.number), ("الاسم بالعربية", self.ar_first), ("اللقب بالعربية", self.ar_last), ("Prénom", self.fr_first), ("Nom", self.fr_last), ("رقم التعريف الوطني", self.national_id), ("رقم الضمان الاجتماعي", self.social), ("تاريخ التوظيف *", self.hire), ("نوع العقد", self.contract), ("المنصب", self.job), ("القسم", self.department), ("البنك", self.bank), ("الحساب البنكي", self.account), ("الأجر الأساسي", self.salary), ("الحالة", self.status)]
-        for label, widget in fields: form.addRow(label, widget)
+        self.number = QLineEdit()
+        self.first = QLineEdit()
+        self.last = QLineEdit()
+        self.first_fr = QLineEdit()
+        self.last_fr = QLineEdit()
+        self.national_id = QLineEdit()
+        self.social = QLineEdit()
+        self.hire = QDateEdit()
+        self.hire.setCalendarPopup(True)
+        self.hire.setDisplayFormat("yyyy-MM-dd")
+        self.hire.setDate(QDate.currentDate())
+        self.job = QLineEdit()
+        self.salary = QDoubleSpinBox()
+        self.salary.setRange(0, 999999999)
+        self.salary.setDecimals(2)
+        self.salary.setSuffix(" دج")
+        for label, widget in [
+            ("الرقم المهني *", self.number), ("الاسم *", self.first),
+            ("اللقب *", self.last), ("Prénom", self.first_fr), ("Nom", self.last_fr),
+            ("رقم التعريف الوطني", self.national_id), ("رقم الضمان الاجتماعي", self.social),
+            ("تاريخ التوظيف", self.hire), ("المنصب", self.job), ("الأجر الأساسي", self.salary)
+        ]:
+            form.addRow(label, widget)
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
-        buttons.accepted.connect(self.validate); buttons.rejected.connect(self.reject); form.addRow(buttons)
-        self.employee_id = None
+        buttons.accepted.connect(self.validate)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
         if employee:
-            self.employee_id = employee[0]
-            widgets = [self.number, self.ar_first, self.ar_last, self.fr_first, self.fr_last, self.national_id, self.social]
-            for widget, value in zip(widgets, employee[1:8]): widget.setText(value or "")
-            if employee[8]: self.hire.setDate(QDate(employee[8].year, employee[8].month, employee[8].day))
-            self.contract.setCurrentIndex(max(0, self.contract.findData(employee[9] or "")))
-            self.job.setText(employee[10] or "")
-            self.department.setCurrentIndex(max(0, self.department.findData(str(employee[11]) if employee[11] else None)))
-            self.bank.setText(employee[12] or ""); self.account.setText(employee[13] or "")
-            self.salary.setValue(float(employee[14] or 0)); self.status.setCurrentIndex(max(0, self.status.findData(employee[15] or "active")))
+            self.number.setText(employee["employee_number"])
+            self.first.setText(employee["first_name"])
+            self.last.setText(employee["last_name"])
+            self.first_fr.setText(employee["first_name_fr"] or "")
+            self.last_fr.setText(employee["last_name_fr"] or "")
+            self.national_id.setText(employee["national_id"] or "")
+            self.social.setText(employee["social_security_number"] or "")
+            self.hire.setDate(QDate.fromString(employee["hire_date"], "yyyy-MM-dd"))
+            self.job.setText(employee["job_title"] or "")
+            self.salary.setValue(employee["base_salary"])
 
     def validate(self):
-        if not self.number.text().strip() or not any(w.text().strip() for w in [self.ar_first, self.ar_last, self.fr_first, self.fr_last]):
-            QMessageBox.warning(self, "بيانات ناقصة", "الرقم المهني والاسم إلزاميان.")
+        if not all((self.number.text().strip(), self.first.text().strip(), self.last.text().strip())):
+            QMessageBox.warning(self, "بيانات ناقصة", "الرقم المهني والاسم واللقب حقول إلزامية.")
             return
         self.accept()
 
     def values(self):
-        return {"employee_number": self.number.text().strip(), "first_name_ar": self.ar_first.text().strip() or None, "last_name_ar": self.ar_last.text().strip() or None, "first_name_fr": self.fr_first.text().strip() or None, "last_name_fr": self.fr_last.text().strip() or None, "national_id": self.national_id.text().strip() or None, "social_security_number": self.social.text().strip() or None, "hire_date": self.hire.date().toPython(), "contract_type": self.contract.currentData() or None, "job_title": self.job.text().strip() or None, "department_id": self.department.currentData() or None, "bank_name": self.bank.text().strip() or None, "bank_account_iban": self.account.text().strip() or None, "base_salary": self.salary.value(), "employment_status": self.status.currentData()}
+        return (
+            self.number.text().strip(), self.first.text().strip(), self.last.text().strip(),
+            self.first_fr.text().strip(), self.last_fr.text().strip(),
+            self.national_id.text().strip(), self.social.text().strip(),
+            self.hire.date().toString("yyyy-MM-dd"), self.job.text().strip(),
+            self.salary.value()
+        )

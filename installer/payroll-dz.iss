@@ -1,10 +1,10 @@
 #define MyAppName "PAYROLL DZ"
-#define MyAppVersion "0.2.0"
+#define MyAppVersion "1.0.0"
 #define MyAppPublisher "PAYROLL DZ"
 #define MyAppExeName "PAYROLL DZ.exe"
 
 [Setup]
-AppId={{A1F49D3C-81B8-4C18-91E2-0B8A8F7A2D02}
+AppId={{C3A6B4E1-9F0A-4B20-9E1D-75C2A7F6D100}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
@@ -27,8 +27,6 @@ Name: "desktopicon"; Description: "إنشاء اختصار على سطح الم�
 
 [Files]
 Source: "..\dist\PAYROLL DZ\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "..\database\schema.sql"; DestDir: "{app}\database"; Flags: ignoreversion
-Source: "..\.env.example"; DestDir: "{app}"; DestName: ".env.example"; Flags: ignoreversion
 Source: "..\README_AR.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
