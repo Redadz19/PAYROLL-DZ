@@ -104,6 +104,15 @@ CREATE TABLE IF NOT EXISTS advances (
     notes TEXT DEFAULT ''
 );
 
+CREATE TABLE IF NOT EXISTS advance_repayments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    advance_id INTEGER NOT NULL REFERENCES advances(id),
+    payroll_record_id INTEGER NOT NULL REFERENCES payroll_records(id) ON DELETE CASCADE,
+    amount REAL NOT NULL CHECK(amount > 0),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(advance_id, payroll_record_id)
+);
+
 CREATE TABLE IF NOT EXISTS tax_rules (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     rule_code TEXT NOT NULL,
