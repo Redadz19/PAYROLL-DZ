@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
 from .database import get_connection, backup_database, restore_database, DB_PATH
 from .employee_dialog import EmployeeDialog
 from .modules_dialog import ModulesDialog
+from .updater_dialog import UpdateDialog
 
 
 class MainWindow(QMainWindow):
@@ -44,7 +45,9 @@ class MainWindow(QMainWindow):
         restore_btn.clicked.connect(self.restore)
         org_btn = QPushButton("بيانات المؤسسة")
         org_btn.clicked.connect(self.set_organization)
-        for widget in (self.search, add_btn, edit_btn, modules_btn, backup_btn, restore_btn, org_btn):
+        update_btn = QPushButton("التحديثات")
+        update_btn.clicked.connect(self.open_updates)
+        for widget in (self.search, add_btn, edit_btn, modules_btn, backup_btn, restore_btn, org_btn, update_btn):
             actions.addWidget(widget)
         layout.addLayout(actions)
 
@@ -172,6 +175,10 @@ class MainWindow(QMainWindow):
                 self.load_employees()
             except Exception as exc:
                 QMessageBox.critical(self, "تعذر تحديث الموظف", str(exc))
+
+    def open_updates(self):
+        dialog = UpdateDialog(self)
+        dialog.exec()
 
     def open_modules(self):
         dialog = ModulesDialog(self)
