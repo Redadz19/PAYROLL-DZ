@@ -1,16 +1,20 @@
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel,
-    QPushButton, QLineEdit, QTableWidget, QTableWidgetItem, QHeaderView,
-    QMessageBox, QFileDialog, QInputDialog)
-from .database import get_connection, backup_database, DB_PATH
-from .employee_dialog import EmployeeDialog\nfrom .modules_dialog import ModulesDialog
+from PySide6.QtWidgets import (
+    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
+    QLineEdit, QTableWidget, QTableWidgetItem, QHeaderView, QMessageBox,
+    QFileDialog, QInputDialog
+)
+from .database import get_connection, backup_database, restore_database, DB_PATH
+from .employee_dialog import EmployeeDialog
+from .modules_dialog import ModulesDialog
+
 
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("PAYROLL DZ — تسيير الأجور")
-        self.resize(1250, 780)
-        self.setMinimumSize(950, 620)
+        self.resize(1350, 820)
+        self.setMinimumSize(1000, 650)
         self.setLayoutDirection(Qt.RightToLeft)
         root = QWidget()
         self.setCentralWidget(root)
@@ -23,6 +27,7 @@ class MainWindow(QMainWindow):
         header.addStretch()
         header.addWidget(self.org_label)
         layout.addLayout(header)
+
         actions = QHBoxLayout()
         self.search = QLineEdit()
         self.search.setPlaceholderText("ابحث بالاسم أو الرقم المهني...")
@@ -31,15 +36,23 @@ class MainWindow(QMainWindow):
         add_btn.clicked.connect(self.add_employee)
         edit_btn = QPushButton("تعديل")
         edit_btn.clicked.connect(self.edit_employee)
+        modules_btn = QPushButton("وحدات الموارد البشرية والرواتب")
+        modules_btn.clicked.connect(self.open_modules)
         backup_btn = QPushButton("نسخ احتياطي")
         backup_btn.clicked.connect(self.backup)
+        restore_btn = QPushButton("استعادة نسخة")
+        restore_btn.clicked.connect(self.restore)
         org_btn = QPushButton("بيانات المؤسسة")
         org_btn.clicked.connect(self.set_organization)
-        for w in (self.search, add_btn, edit_btn, backup_btn, org_btn):
-            actions.addWidget(w)
+        for widget in (self.search, add_btn, edit_btn, modules_btn, backup_btn, restore_btn, org_btn):
+            actions.addWidget(widget)
         layout.addLayout(actions)
+
         self.table = QTableWidget(0, 7)
-        self.table.setHorizontalHeaderLabels(["الرقم المهني", "الاسم", "اللقب", "المنصب", "تاريخ التوظيف", "الأجر الأساسي", "الحالة"])
+        self.table.setHorizontalHeaderLabels([
+            "الرقم المهني", "الاسم", "اللقب", "المنصب",
+            "تاريخ التوظيف", "الأجر الأساسي", "الحالة"
+        ])
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.setSelectionMode(QTableWidget.SingleSelection)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
@@ -69,41 +82,59 @@ class MainWindow(QMainWindow):
     def set_organization(self, first=False):
         with get_connection() as conn:
             row = conn.execute("SELECT name FROM organization WHERE id=1").fetchone()
-        name, ok = QInputDialog.getText(self, "بيانات المؤسسة", "اسم المؤسسة:", text=row["name"] if row else "")
+        name, ok = QInputDialog.getText(
+            self, "بيانات المؤسسة", "اسم المؤسسة:", text=row["name"] if row else ""
+        )
         if not ok:
             if first:
-                QMessageBox.information(self, "إعداد أول تشغيل", "يمكنك إدخال بيانات المؤسسة لاحقاً من زر بيانات المؤسسة.")
+                QMessageBox.information(
+                    self, "إعداد أول تشغيل",
+                    "يمكنك إدخال بيانات المؤسسة لاحقاً من زر بيانات المؤسسة."
+                )
             return
         if not name.strip():
             QMessageBox.warning(self, "بيانات ناقصة", "اسم المؤسسة مطلوب.")
             return
         with get_connection() as conn:
-            conn.execute("INSERT INTO organization(id,name) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name", (name.strip(),))
+            conn.execute(
+                """INSERT INTO organization(id,name) VALUES(1,?)
+                   ON CONFLICT(id) DO UPDATE SET name=excluded.name""",
+                (name.strip(),)
+            )
         self.org_label.setText(name.strip())
 
     def load_employees(self):
         query = self.search.text().strip() if hasattr(self, "search") else ""
         pattern = f"%{query}%"
         with get_connection() as conn:
-            rows = conn.execute("""SELECT * FROM employees WHERE ?='' OR employee_number LIKE ?
-                OR first_name LIKE ? OR last_name LIKE ? ORDER BY employee_number""",
-                (query, pattern, pattern, pattern)).fetchall()
+            rows = conn.execute(
+                """SELECT * FROM employees WHERE ?='' OR employee_number LIKE ?
+                   OR first_name LIKE ? OR last_name LIKE ? ORDER BY employee_number""",
+                (query, pattern, pattern, pattern)
+            ).fetchall()
         self.table.setRowCount(len(rows))
-        for i, r in enumerate(rows):
-            vals = [r["employee_number"], r["first_name"], r["last_name"], r["job_title"],
-                    r["hire_date"], f'{r["base_salary"]:,.2f}', r["status"]]
-            for col, val in enumerate(vals):
-                self.table.setItem(i, col, QTableWidgetItem(str(val or "")))
-        self.statusBar().showMessage(f"عدد الموظفين: {len(rows)} | قاعدة البيانات محفوظة محلياً")
+        for i, row in enumerate(rows):
+            values = [
+                row["employee_number"], row["first_name"], row["last_name"],
+                row["job_title"], row["hire_date"], f'{row["base_salary"]:,.2f}', row["status"]
+            ]
+            for col, value in enumerate(values):
+                self.table.setItem(i, col, QTableWidgetItem(str(value or "")))
+        self.statusBar().showMessage(
+            f"عدد الموظفين: {len(rows)} | قاعدة البيانات محفوظة محلياً"
+        )
 
     def add_employee(self):
         dialog = EmployeeDialog(parent=self)
         if dialog.exec():
             try:
                 with get_connection() as conn:
-                    conn.execute("""INSERT INTO employees(employee_number,first_name,last_name,first_name_fr,
-                        last_name_fr,national_id,social_security_number,hire_date,job_title,base_salary)
-                        VALUES(?,?,?,?,?,?,?,?,?,?)""", dialog.values())
+                    conn.execute(
+                        """INSERT INTO employees(employee_number,first_name,last_name,first_name_fr,
+                           last_name_fr,national_id,social_security_number,hire_date,job_title,base_salary)
+                           VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                        dialog.values()
+                    )
                 self.load_employees()
             except Exception as exc:
                 QMessageBox.critical(self, "تعذر حفظ الموظف", str(exc))
@@ -114,7 +145,9 @@ class MainWindow(QMainWindow):
             return None
         number = self.table.item(row, 0).text()
         with get_connection() as conn:
-            found = conn.execute("SELECT id FROM employees WHERE employee_number=?", (number,)).fetchone()
+            found = conn.execute(
+                "SELECT id FROM employees WHERE employee_number=?", (number,)
+            ).fetchone()
         return found["id"] if found else None
 
     def edit_employee(self):
@@ -123,20 +156,32 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "تحديد موظف", "حدد موظفاً أولاً.")
             return
         with get_connection() as conn:
-            employee = conn.execute("SELECT * FROM employees WHERE id=?", (ident,)).fetchone()
+            employee = conn.execute(
+                "SELECT * FROM employees WHERE id=?", (ident,)
+            ).fetchone()
         dialog = EmployeeDialog(employee, self)
         if dialog.exec():
             try:
                 with get_connection() as conn:
-                    conn.execute("""UPDATE employees SET employee_number=?,first_name=?,last_name=?,first_name_fr=?,
-                        last_name_fr=?,national_id=?,social_security_number=?,hire_date=?,job_title=?,base_salary=?,
-                        updated_at=CURRENT_TIMESTAMP WHERE id=?""", dialog.values() + (ident,))
+                    conn.execute(
+                        """UPDATE employees SET employee_number=?,first_name=?,last_name=?,first_name_fr=?,
+                           last_name_fr=?,national_id=?,social_security_number=?,hire_date=?,job_title=?,base_salary=?,
+                           updated_at=CURRENT_TIMESTAMP WHERE id=?""",
+                        dialog.values() + (ident,)
+                    )
                 self.load_employees()
             except Exception as exc:
                 QMessageBox.critical(self, "تعذر تحديث الموظف", str(exc))
 
+    def open_modules(self):
+        dialog = ModulesDialog(self)
+        dialog.exec()
+        self.load_employees()
+
     def backup(self):
-        path, _ = QFileDialog.getSaveFileName(self, "حفظ نسخة احتياطية", "PAYROLL-DZ-backup.sqlite3", "SQLite (*.sqlite3 *.db)")
+        path, _ = QFileDialog.getSaveFileName(
+            self, "حفظ نسخة احتياطية", "PAYROLL-DZ-backup.sqlite3", "SQLite (*.sqlite3 *.db)"
+        )
         if not path:
             return
         try:
@@ -144,3 +189,24 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "النسخ الاحتياطي", "تم إنشاء النسخة الاحتياطية بنجاح.")
         except Exception as exc:
             QMessageBox.critical(self, "فشل النسخ الاحتياطي", str(exc))
+
+    def restore(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "اختيار نسخة احتياطية", "", "SQLite (*.sqlite3 *.db)"
+        )
+        if not path:
+            return
+        answer = QMessageBox.warning(
+            self, "استعادة نسخة",
+            "ستستبدل الاستعادة البيانات الحالية ببيانات النسخة المحددة. هل تريد المتابعة؟",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+        )
+        if answer != QMessageBox.Yes:
+            return
+        try:
+            restore_database(path)
+            self.ensure_organization()
+            self.load_employees()
+            QMessageBox.information(self, "استعادة نسخة", "تمت استعادة قاعدة البيانات بنجاح.")
+        except Exception as exc:
+            QMessageBox.critical(self, "فشل الاستعادة", str(exc))
