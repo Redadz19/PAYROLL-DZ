@@ -10,6 +10,7 @@ from .database import get_connection, backup_database, restore_database, DB_PATH
 from .employee_dialog import EmployeeDialog
 from .modules_dialog import ModulesDialog
 from .updater_dialog import UpdateDialog
+from .journal_payroll_dialog import JournalPayrollDialog
 
 
 class MainWindow(QMainWindow):
@@ -44,6 +45,8 @@ class MainWindow(QMainWindow):
         edit_btn.clicked.connect(self.edit_employee)
         modules_btn = QPushButton("وحدات الموارد البشرية والرواتب")
         modules_btn.clicked.connect(self.open_modules)
+        journal_btn = QPushButton("سجل الرواتب الشهري")
+        journal_btn.clicked.connect(self.open_journal_payroll)
         backup_btn = QPushButton("نسخ احتياطي")
         backup_btn.clicked.connect(self.backup)
         restore_btn = QPushButton("استعادة نسخة")
@@ -52,7 +55,7 @@ class MainWindow(QMainWindow):
         org_btn.clicked.connect(self.set_organization)
         update_btn = QPushButton("التحديثات")
         update_btn.clicked.connect(self.open_updates)
-        for widget in (self.search, add_btn, edit_btn, modules_btn, backup_btn, restore_btn, org_btn, update_btn):
+        for widget in (self.search, add_btn, edit_btn, journal_btn, modules_btn, backup_btn, restore_btn, org_btn, update_btn):
             actions.addWidget(widget)
         layout.addLayout(actions)
 
@@ -183,6 +186,10 @@ class MainWindow(QMainWindow):
 
     def open_updates(self):
         dialog = UpdateDialog(self)
+        dialog.exec()
+
+    def open_journal_payroll(self):
+        dialog = JournalPayrollDialog(self)
         dialog.exec()
 
     def open_modules(self):
