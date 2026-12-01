@@ -98,15 +98,13 @@ def parse_ods_journal(file_path):
             try:
                 salary = float(values[name_col + 1] or 0)
                 absence = float(values[name_col + 2] or 0)
-                advance = float(values[name_col + 7] or 0)
-                extra = float(values[name_col + 8] or 0)
+                advance = float(values[name_col + 6] or 0)
+                extra = float(values[name_col + 7] or 0)
             except (IndexError, TypeError, ValueError):
                 continue
+            # Offsets from NOM: salary=1, absence=2, advance=6, extra=7,
+            # RESTE=8, NET A PAYER=9.
             net_value = values[name_col + 9] if len(values) > name_col + 9 else None
-            # The workbook's NET A PAYER is the column immediately after RESTE.
-            # Index offsets from NOM: salary=1, absence=2, advance=7, extra=8,
-            # RESTE=9, NET A PAYER=10.
-            net_value = values[name_col + 10] if len(values) > name_col + 10 else None
             if not isinstance(net_value, (int, float)):
                 net_value = None
             additional = []
@@ -194,7 +192,7 @@ class OdsImportDialog(QDialog):
             QMessageBox.critical(self, "تعذر قراءة الملف", str(exc))
 
     def _match_employees(self):
-        with __import__("app.database", fromlist=["get_connection"]).get_connection() as conn:
+        with get_connection() as conn:
             employees = conn.execute(
                 "SELECT id,employee_number,first_name,last_name FROM employees"
             ).fetchall()
