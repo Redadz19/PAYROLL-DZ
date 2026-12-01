@@ -1,5 +1,5 @@
 #define MyAppName "PAYROLL DZ"
-#define MyAppVersion "0.2.0"
+#define MyAppVersion "0.3.0"
 #define MyAppPublisher "PAYROLL DZ"
 #define MyAppExeName "PAYROLL DZ.exe"
 
