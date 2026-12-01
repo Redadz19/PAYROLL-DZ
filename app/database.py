@@ -181,6 +181,9 @@ CREATE TABLE IF NOT EXISTS app_settings (
 """
 
 MIGRATIONS = {
+    "employees": {
+        "department_id": "INTEGER REFERENCES departments(id) ON DELETE SET NULL",
+    },
     "payroll_records": {
         "gross_salary": "REAL NOT NULL DEFAULT 0",
         "cnas_base": "REAL NOT NULL DEFAULT 0",
