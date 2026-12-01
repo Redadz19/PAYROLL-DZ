@@ -198,6 +198,22 @@ CREATE TABLE IF NOT EXISTS journal_payroll_lines (
     UNIQUE(year, month, employee_id)
 );
 
+
+CREATE TABLE IF NOT EXISTS journal_payroll_transport (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    year INTEGER NOT NULL,
+    month INTEGER NOT NULL CHECK(month BETWEEN 1 AND 12),
+    employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE RESTRICT,
+    salary_snapshot REAL NOT NULL DEFAULT 0 CHECK(salary_snapshot >= 0),
+    absence_days REAL NOT NULL DEFAULT 0 CHECK(absence_days >= 0 AND absence_days <= 30),
+    advance_amount REAL NOT NULL DEFAULT 0 CHECK(advance_amount >= 0),
+    extra_amount REAL NOT NULL DEFAULT 0 CHECK(extra_amount >= 0),
+    net_override REAL,
+    notes TEXT DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(year, month, employee_id)
+);
+
 CREATE TABLE IF NOT EXISTS app_settings (
     setting_key TEXT PRIMARY KEY,
     setting_value TEXT NOT NULL
