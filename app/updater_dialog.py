@@ -116,7 +116,9 @@ class UpdateDialog(QDialog):
             required = ("version", "download_url", "sha256")
             if any(not data.get(key) for key in required):
                 raise ValueError("ملف معلومات التحديث غير مكتمل.")
-            if not data["sha256"] or len(data["sha256"]) != 64:\n                raise ValueError("ملف التحديث لا يحتوي على بصمة SHA-256 صالحة.")\n            self.manifest = data
+            if not data["sha256"] or len(data["sha256"]) != 64:
+                raise ValueError("ملف التحديث لا يحتوي على بصمة SHA-256 صالحة.")
+            self.manifest = data
             self.notes.setPlainText(data.get("changelog", "لا توجد تفاصيل للتحديث."))
             if self._version_tuple(data["version"]) > self._version_tuple(APP_VERSION):
                 self.status.setText(f"يتوفر الإصدار الجديد: {data['version']}")
