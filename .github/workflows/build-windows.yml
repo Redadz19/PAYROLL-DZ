@@ -31,9 +31,10 @@ jobs:
       - name: Validate Python source and tests
         run: |
           python -m compileall -q app tests main.py
+          python -c "from app.updater_dialog import UpdateDialog; from app.main_window import MainWindow; print('Application imports OK')"
           python -m pytest -q
       - name: Build application
-        run: pyinstaller --noconfirm --clean --windowed --name "PAYROLL DZ" --collect-all PySide6 main.py
+        run: pyinstaller --noconfirm --clean --windowed --name "PAYROLL DZ" --collect-all PySide6 --collect-submodules app --hidden-import app.updater_dialog main.py
       - name: Install Inno Setup
         run: choco install innosetup --yes --no-progress
       - name: Build installer
