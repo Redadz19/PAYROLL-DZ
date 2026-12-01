@@ -82,6 +82,9 @@ class JournalPayrollDialog(QDialog):
         self.add_transport_btn = QPushButton("إضافة موظف إلى النقل")
         self.add_transport_btn.clicked.connect(self.add_transport_employee)
         header.addWidget(self.add_transport_btn)
+        self.remove_transport_btn = QPushButton("إزالة من النقل")
+        self.remove_transport_btn.clicked.connect(self.remove_transport_employee)
+        header.addWidget(self.remove_transport_btn)
         header.addStretch()
         self.summary = QLabel("")
         header.addWidget(self.summary)
@@ -139,6 +142,7 @@ class JournalPayrollDialog(QDialog):
     def on_section_changed(self, *_):
         is_transport = self.section.currentData() == "TRANSPORT"
         self.add_transport_btn.setVisible(is_transport)
+        self.remove_transport_btn.setVisible(is_transport)
         self.load_month()
 
     def _table_name(self):
@@ -227,6 +231,28 @@ class JournalPayrollDialog(QDialog):
             self.table.setItem(row, col, item)
         del blocker
         self.recalculate_row(self.table.item(row, 3))
+
+    def remove_transport_employee(self):
+        row = self.table.currentRow()
+        if row < 0:
+            QMessageBox.information(self, "قسم النقل", "حدد الموظف الذي تريد إزالته أولاً.")
+            return
+        employee_id = self.table.item(row, 0).data(Qt.UserRole)
+        employee_name = self.table.item(row, 1).text()
+        answer = QMessageBox.question(
+            self, "تأكيد الإزالة",
+            f"هل تريد إزالة {employee_name} من سجل النقل لهذا الشهر؟",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+        )
+        if answer != QMessageBox.Yes:
+            return
+        with get_connection() as conn:
+            conn.execute(
+                "DELETE FROM journal_payroll_transport WHERE year=? AND month=? AND employee_id=?",
+                (self.year.value(), self.month.currentData(), employee_id)
+            )
+        self.table.removeRow(row)
+        self.update_summary()
 
     def recalculate_row(self, item):
         if item is None:
