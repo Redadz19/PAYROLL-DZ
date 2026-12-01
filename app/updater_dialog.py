@@ -102,7 +102,7 @@ class UpdateDialog(QDialog):
             )
             with urllib.request.urlopen(request, timeout=20) as response:
                 data = json.loads(response.read().decode("utf-8"))
-            required = ("version", "download_url", "sha256")
+            required = ("version", "download_url")
             if any(not data.get(key) for key in required):
                 raise ValueError("ملف معلومات التحديث غير مكتمل.")
             self.manifest = data
