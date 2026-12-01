@@ -62,8 +62,10 @@ def provision_database(host: str, port: int, admin_user: str, admin_password: st
                     sql.Identifier("payroll_dz"), sql.Identifier("payroll_app")))
 
     schema = SCHEMA_FILE.read_text(encoding="utf-8")
+    # The application owns its database and creates its own tables. Do not
+    # leave application tables owned by the postgres superuser.
     with psycopg.connect(host=host, port=port, dbname="payroll_dz",
-                         user=admin_user, password=admin_password,
+                         user="payroll_app", password=app_password,
                          connect_timeout=8) as conn:
         with conn.cursor() as cur:
             cur.execute(schema)
