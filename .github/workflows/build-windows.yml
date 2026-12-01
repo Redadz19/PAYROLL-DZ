@@ -40,12 +40,19 @@ jobs:
       - name: Verify packaged updater module
         shell: pwsh
         run: |
-          $archive = & pyi-archive_viewer -l -r "dist\\PAYROLL DZ\\PAYROLL DZ.exe" 2>&1 | Out-String
-          if ($archive -notmatch "app\\.updater_dialog") {
-            Write-Error "The packaged executable does not contain app.updater_dialog"
-            exit 1
+          $exe = "dist\PAYROLL DZ\PAYROLL DZ.exe"
+          if (-not (Test-Path $exe)) {
+            throw "Packaged application executable was not found: $exe"
           }
-          Write-Host "Verified app.updater_dialog is included in the packaged executable."
+          $archive = & pyi-archive_viewer -l -r $exe 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) {
+            throw "PyInstaller archive inspection failed: $archive"
+          }
+          if ($archive -notmatch "(?i)updater_dialog") {
+            Write-Host $archive
+            throw "The packaged executable does not contain updater_dialog"
+          }
+          Write-Host "Verified updater_dialog is included in the packaged executable."
       - name: Install Inno Setup
         run: choco install innosetup --yes --no-progress
       - name: Build installer
