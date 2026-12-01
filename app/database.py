@@ -248,6 +248,9 @@ CREATE TABLE IF NOT EXISTS app_settings (
 """
 
 MIGRATIONS = {
+    "attendance": {
+        "absence_days": "REAL NOT NULL DEFAULT 0 CHECK(absence_days >= 0 AND absence_days <= 1)",
+    },
     "employees": {
         "department_id": "INTEGER REFERENCES departments(id) ON DELETE SET NULL",
     },
