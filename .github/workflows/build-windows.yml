@@ -36,7 +36,16 @@ jobs:
           python -c "from app.updater_dialog import UpdateDialog; from app.main_window import MainWindow; print('Application imports OK')"
           python -m pytest -q
       - name: Build application
-        run: pyinstaller --noconfirm --clean --windowed --name "PAYROLL DZ" --collect-all PySide6 --collect-submodules app --hidden-import app.updater_dialog --icon app/payroll_dz_icon.ico --add-data "app/payroll_dz_icon.png;app" main.py
+        run: pyinstaller --noconfirm --clean --windowed --name "PAYROLL DZ" --collect-all PySide6 --collect-all app --hidden-import app.updater_dialog --icon app/payroll_dz_icon.ico --add-data "app/payroll_dz_icon.png;app" main.py
+      - name: Verify packaged updater module
+        shell: pwsh
+        run: |
+          $archive = & pyi-archive_viewer -l -r "dist\\PAYROLL DZ\\PAYROLL DZ.exe" 2>&1 | Out-String
+          if ($archive -notmatch "app\\.updater_dialog") {
+            Write-Error "The packaged executable does not contain app.updater_dialog"
+            exit 1
+          }
+          Write-Host "Verified app.updater_dialog is included in the packaged executable."
       - name: Install Inno Setup
         run: choco install innosetup --yes --no-progress
       - name: Build installer
