@@ -27,14 +27,16 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          pip install pytest pyinstaller
+          pip install pytest pyinstaller pillow
+      - name: Generate application icon
+        run: python tools/create_app_icon.py
       - name: Validate Python source and tests
         run: |
           python -m compileall -q app tests main.py
           python -c "from app.updater_dialog import UpdateDialog; from app.main_window import MainWindow; print('Application imports OK')"
           python -m pytest -q
       - name: Build application
-        run: pyinstaller --noconfirm --clean --windowed --name "PAYROLL DZ" --collect-all PySide6 --collect-submodules app --hidden-import app.updater_dialog main.py
+        run: pyinstaller --noconfirm --clean --windowed --name "PAYROLL DZ" --collect-all PySide6 --collect-submodules app --hidden-import app.updater_dialog --icon app/payroll_dz_icon.ico --add-data "app/payroll_dz_icon.png;app" main.py
       - name: Install Inno Setup
         run: choco install innosetup --yes --no-progress
       - name: Build installer
