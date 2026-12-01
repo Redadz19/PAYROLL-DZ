@@ -1,9 +1,11 @@
+from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QLineEdit, QTableWidget, QTableWidgetItem, QHeaderView, QMessageBox,
     QFileDialog, QInputDialog
 )
+from PySide6.QtGui import QIcon
 from .database import get_connection, backup_database, restore_database, DB_PATH
 from .employee_dialog import EmployeeDialog
 from .modules_dialog import ModulesDialog
@@ -14,6 +16,9 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("PAYROLL DZ — تسيير الأجور")
+        icon_path = Path(__file__).with_name("payroll_dz_icon.png")
+        if icon_path.exists():
+            self.setWindowIcon(QIcon(str(icon_path)))
         self.resize(1350, 820)
         self.setMinimumSize(1000, 650)
         self.setLayoutDirection(Qt.RightToLeft)
