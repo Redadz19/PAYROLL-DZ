@@ -109,7 +109,34 @@ def calculate_employee_pay(conn, employee_id, on_date):
             "taxable_included": bool(item["included_in_taxable_base"]),
         })
 
+    # Monthly advance installments are treated as explicit payroll deductions.
+    # The caller records these repayments only after the draft payroll calculation succeeds.
+    advance_rows = conn.execute(
+        """SELECT id, installment_amount, remaining_amount
+           FROM advances
+           WHERE employee_id=? AND issue_date<=? AND remaining_amount>0
+             AND installment_amount>0
+           ORDER BY issue_date, id""",
+        (employee_id, on_date),
+    ).fetchall()
+    advance_repayments = []
+    for advance in advance_rows:
+        repayment = round(min(float(advance["installment_amount"]),
+                              float(advance["remaining_amount"])), 2)
+        if repayment > 0:
+            deductions += repayment
+            advance_repayments.append({"advance_id": int(advance["id"]), "amount": repayment})
+            items.append({
+                "code": f"ADVANCE-{advance['id']}",
+                "name": "تسديد قسط سلفة",
+                "type": "deduction",
+                "amount": repayment,
+                "cnas_included": False,
+                "taxable_included": False,
+            })
+
     gross = round(base + earnings, 2)
+    deductions = round(deductions, 2)
     rules = {
         "CNAS_EMPLOYEE": _active_rule(conn, "CNAS_EMPLOYEE", on_date),
         "CNAS_EMPLOYER": _active_rule(conn, "CNAS_EMPLOYER", on_date),
@@ -126,5 +153,6 @@ def calculate_employee_pay(conn, employee_id, on_date):
         "cnas_base": round(cnas_base, 2), "taxable_base": round(taxable_base, 2),
         "cnas_employee": cnas_employee, "cnas_employer": cnas_employer,
         "irg": irg, "net_salary": net, "items": items,
+        "advance_repayments": advance_repayments,
         "rules_snapshot": json.dumps(rules | {"IRG_BRACKETS": irg_brackets}, ensure_ascii=False),
     }
