@@ -1,0 +1,115 @@
+"""Payroll calculations using explicitly configured, date-effective rules.
+
+No Algerian tax or social-contribution rate is hard-coded in this module.
+"""
+import json
+from datetime import date
+
+
+class MissingPayrollRule(ValueError):
+    pass
+
+
+def _active_rule(conn, code, on_date):
+    row = conn.execute(
+        """SELECT value, unit FROM tax_rules
+           WHERE rule_code=? AND effective_from<=?
+             AND (effective_to IS NULL OR effective_to>=?)
+           ORDER BY effective_from DESC, id DESC LIMIT 1""",
+        (code, on_date, on_date),
+    ).fetchone()
+    if row is None:
+        raise MissingPayrollRule(f"قاعدة الحساب غير مضبوطة: {code}")
+    return {"value": float(row["value"]), "unit": row["unit"]}
+
+
+def _active_brackets(conn, code, on_date):
+    rows = conn.execute(
+        """SELECT lower_bound, upper_bound, rate FROM tax_brackets
+           WHERE rule_code=? AND effective_from<=?
+             AND (effective_to IS NULL OR effective_to>=?)
+           ORDER BY lower_bound""",
+        (code, on_date, on_date),
+    ).fetchall()
+    if not rows:
+        raise MissingPayrollRule(f"جدول الشرائح غير مضبوط: {code}")
+    return [
+        (float(r["lower_bound"]), None if r["upper_bound"] is None else float(r["upper_bound"]), float(r["rate"]))
+        for r in rows
+    ]
+
+
+def progressive_tax(amount, brackets):
+    total = 0.0
+    for lower, upper, rate in brackets:
+        if amount <= lower:
+            continue
+        taxable_slice = amount - lower if upper is None else min(amount, upper) - lower
+        if taxable_slice > 0:
+            total += taxable_slice * rate / 100.0
+    return round(total, 2)
+
+
+def calculate_employee_pay(conn, employee_id, on_date):
+    """Return a transparent calculation; on_date must be YYYY-MM-DD."""
+    date.fromisoformat(on_date)
+    employee = conn.execute("SELECT * FROM employees WHERE id=?", (employee_id,)).fetchone()
+    if employee is None:
+        raise ValueError("الموظف غير موجود.")
+
+    base = float(employee["base_salary"])
+    components = conn.execute(
+        """SELECT sc.code, sc.name_ar, sc.component_type, sc.calculation_type,
+                  ec.value, sc.included_in_cnas_base, sc.included_in_taxable_base
+           FROM employee_components ec
+           JOIN salary_components sc ON sc.id=ec.component_id
+           WHERE ec.employee_id=? AND ec.start_date<=?
+             AND (ec.end_date IS NULL OR ec.end_date>=?) AND sc.active=1
+           ORDER BY sc.id""",
+        (employee_id, on_date, on_date),
+    ).fetchall()
+
+    items = []
+    earnings = 0.0
+    deductions = 0.0
+    cnas_base = base
+    taxable_base = base
+    for item in components:
+        raw = float(item["value"])
+        amount = base * raw / 100.0 if item["calculation_type"] == "percentage" else raw
+        amount = round(amount, 2)
+        is_earning = item["component_type"] == "earning"
+        if is_earning:
+            earnings += amount
+            if item["included_in_cnas_base"]:
+                cnas_base += amount
+            if item["included_in_taxable_base"]:
+                taxable_base += amount
+        else:
+            deductions += amount
+        items.append({
+            "code": item["code"], "name": item["name_ar"],
+            "type": item["component_type"], "amount": amount,
+            "cnas_included": bool(item["included_in_cnas_base"]),
+            "taxable_included": bool(item["included_in_taxable_base"]),
+        })
+
+    gross = round(base + earnings, 2)
+    rules = {
+        "CNAS_EMPLOYEE": _active_rule(conn, "CNAS_EMPLOYEE", on_date),
+        "CNAS_EMPLOYER": _active_rule(conn, "CNAS_EMPLOYER", on_date),
+    }
+    cnas_employee = round(cnas_base * rules["CNAS_EMPLOYEE"]["value"] / 100.0, 2)
+    cnas_employer = round(cnas_base * rules["CNAS_EMPLOYER"]["value"] / 100.0, 2)
+    irg_brackets = _active_brackets(conn, "IRG", on_date)
+    irg = progressive_tax(taxable_base, irg_brackets)
+    net = round(gross - deductions - cnas_employee - irg, 2)
+
+    return {
+        "base_salary": round(base, 2), "bonuses": round(earnings, 2),
+        "deductions": round(deductions, 2), "gross_salary": gross,
+        "cnas_base": round(cnas_base, 2), "taxable_base": round(taxable_base, 2),
+        "cnas_employee": cnas_employee, "cnas_employer": cnas_employer,
+        "irg": irg, "net_salary": net, "items": items,
+        "rules_snapshot": json.dumps(rules | {"IRG_BRACKETS": irg_brackets}, ensure_ascii=False),
+    }
