@@ -93,3 +93,36 @@ def monthly_workday_count(conn, employee_id, year, month):
     settings = load_employee_calendar(conn, employee_id)
     holidays = [row["holiday_date"] for row in get_month_holidays(conn, year, month)]
     return len(month_workdays(year, month, settings["rest_days"], holidays))
+
+
+def calculate_monthly_base_salary(conn, employee_id, year, month, base_salary):
+    """Calculate base pay after recorded absences using the employee's selected basis."""
+    settings = load_employee_calendar(conn, employee_id)
+    holiday_rows = get_month_holidays(conn, year, month)
+    holidays = [row["holiday_date"] for row in holiday_rows]
+    scheduled_days = month_workdays(year, month, settings["rest_days"], holidays)
+    first = f"{int(year):04d}-{int(month):02d}-01"
+    last = f"{int(year):04d}-{int(month):02d}-{calendar.monthrange(int(year), int(month))[1]:02d}"
+    absence = conn.execute(
+        """SELECT COALESCE(SUM(absence_days),0) AS total
+           FROM attendance
+           WHERE employee_id=? AND work_date BETWEEN ? AND ? AND status='غائب'""",
+        (employee_id, first, last),
+    ).fetchone()["total"]
+    absence_days = float(absence or 0)
+    denominator = 30 if settings["calculation_basis"] == "30" else len(scheduled_days)
+    if denominator <= 0:
+        raise ValueError("لا توجد أيام عمل محتسبة لهذا الشهر وفق إعدادات الموظف.")
+    if absence_days > denominator:
+        raise ValueError("مجموع الغيابات يتجاوز أيام الحساب في الشهر.")
+    daily_rate = float(base_salary) / denominator
+    payable_days = denominator - absence_days
+    return {
+        "calculation_basis": settings["calculation_basis"],
+        "scheduled_workdays": len(scheduled_days),
+        "calculation_days": denominator,
+        "absence_days": absence_days,
+        "payable_days": payable_days,
+        "daily_rate": daily_rate,
+        "base_salary_due": round(daily_rate * payable_days, 2),
+    }
