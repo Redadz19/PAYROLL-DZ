@@ -437,7 +437,38 @@ class ModulesDialog(QDialog):
         layout.addWidget(calculate)
         self.pay_table = table_for(self, ["الرقم المهني", "الموظف", "الخام", "CNAS موظف", "IRG", "الصافي"])
         layout.addWidget(self.pay_table)
+        self.pay_year.valueChanged.connect(self.load_payroll_records)
+        self.pay_month.currentIndexChanged.connect(self.load_payroll_records)
+        self.load_payroll_records()
         return page
+
+    def load_payroll_records(self, *_):
+        year, month = self.pay_year.value(), self.pay_month.currentData()
+        with get_connection() as conn:
+            period = conn.execute(
+                "SELECT id FROM payroll_periods WHERE year=? AND month=?",
+                (year, month)
+            ).fetchone()
+            rows = []
+            if period:
+                rows = conn.execute(
+                    """SELECT e.employee_number,e.first_name,e.last_name,
+                              r.gross_salary,r.cnas_employee,r.irg,r.net_salary
+                       FROM payroll_records r
+                       JOIN employees e ON e.id=r.employee_id
+                       WHERE r.period_id=?
+                       ORDER BY e.employee_number""",
+                    (period["id"],)
+                ).fetchall()
+        self.pay_table.setRowCount(len(rows))
+        for i, row in enumerate(rows):
+            values = [
+                row["employee_number"],
+                row["first_name"] + " " + row["last_name"],
+                row["gross_salary"], row["cnas_employee"], row["irg"], row["net_salary"]
+            ]
+            for j, value in enumerate(values):
+                self.pay_table.setItem(i, j, QTableWidgetItem(str(value)))
 
     def generate_payroll(self):
         year, month = self.pay_year.value(), self.pay_month.currentData()
