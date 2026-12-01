@@ -49,7 +49,7 @@ def _expanded_row(row):
         repeated = cell.getAttrNS(TABLENS, "number-columns-repeated")
         count = int(repeated) if repeated else 1
         # Avoid expanding huge trailing empty ODS ranges.
-        if value is None and len(values) > 40:
+        if value is None and count > 100:
             continue
         values.extend([value] * min(count, 100))
     return values
@@ -108,7 +108,7 @@ def parse_ods_journal(file_path):
             if not isinstance(net_value, (int, float)):
                 net_value = None
             additional = []
-            for col, value in enumerate(values[name_col + 11:], start=name_col + 12):
+            for col, value in enumerate(values[name_col + 10:], start=name_col + 11):
                 if value not in (None, ""):
                     additional.append(f"عمود {col}: {value}")
             parsed.append({
