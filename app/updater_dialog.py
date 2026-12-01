@@ -12,10 +12,8 @@ from PySide6.QtWidgets import (
     QMessageBox, QTextBrowser
 )
 
-APP_VERSION = "1.0.0"
-UPDATE_MANIFEST_URL = (
-    "https://raw.githubusercontent.com/Redadz19/PAYROLL-DZ/main/update.json"
-)
+APP_VERSION = "1.0.1"
+LATEST_RELEASE_API = "https://api.github.com/repos/Redadz19/PAYROLL-DZ/releases/latest"
 
 
 class DownloadWorker(QThread):
@@ -98,14 +96,27 @@ class UpdateDialog(QDialog):
         self.status.setText("جارٍ التحقق من خادم التحديثات...")
         try:
             request = urllib.request.Request(
-                UPDATE_MANIFEST_URL, headers={"User-Agent": "PAYROLL-DZ"}
+                LATEST_RELEASE_API,
+                headers={"User-Agent": "PAYROLL-DZ-Updater", "Accept": "application/vnd.github+json"}
             )
             with urllib.request.urlopen(request, timeout=20) as response:
+                release = json.loads(response.read().decode("utf-8"))
+            manifest_asset = next(
+                (asset for asset in release.get("assets", [])
+                 if asset.get("name") == "PAYROLL-DZ-Update.json"), None
+            )
+            if not manifest_asset:
+                raise ValueError("الإصدار المنشور لا يحتوي على ملف معلومات التحديث.")
+            manifest_request = urllib.request.Request(
+                manifest_asset["browser_download_url"],
+                headers={"User-Agent": "PAYROLL-DZ-Updater"}
+            )
+            with urllib.request.urlopen(manifest_request, timeout=20) as response:
                 data = json.loads(response.read().decode("utf-8"))
-            required = ("version", "download_url")
+            required = ("version", "download_url", "sha256")
             if any(not data.get(key) for key in required):
                 raise ValueError("ملف معلومات التحديث غير مكتمل.")
-            self.manifest = data
+            if not data["sha256"] or len(data["sha256"]) != 64:\n                raise ValueError("ملف التحديث لا يحتوي على بصمة SHA-256 صالحة.")\n            self.manifest = data
             self.notes.setPlainText(data.get("changelog", "لا توجد تفاصيل للتحديث."))
             if self._version_tuple(data["version"]) > self._version_tuple(APP_VERSION):
                 self.status.setText(f"يتوفر الإصدار الجديد: {data['version']}")
