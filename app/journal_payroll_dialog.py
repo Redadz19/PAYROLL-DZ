@@ -35,7 +35,7 @@ def calculate_journal_pay(salary, absence_days, advance=0, extra=0):
         raise ValueError("التسبيق والإضافي لا يمكن أن يكونا سالبين.")
     presence = Decimal("30") - absence
     day_rate = salary / Decimal("30")
-    due = day_rate * presence
+    due = salary if presence == Decimal("30") else (salary * presence) / Decimal("30")
     rest = due - advance + extra
     return {
         "presence": presence,
