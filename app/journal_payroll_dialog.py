@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QInputDialog, QFileDialog
 )
 from .database import get_connection
+from .ods_import_dialog import OdsImportDialog
 
 MONTHS = [
     "جانفي", "فيفري", "مارس", "أفريل", "ماي", "جوان",
@@ -116,6 +117,9 @@ class JournalPayrollDialog(QDialog):
         recalc.clicked.connect(self.recalculate_all)
         footer.addWidget(recalc)
         footer.addStretch()
+        import_ods = QPushButton("استيراد سجل ODS")
+        import_ods.clicked.connect(self.import_ods)
+        footer.addWidget(import_ods)
         save = QPushButton("حفظ سجل القسم")
         save.clicked.connect(self.save_month)
         pdf = QPushButton("تصدير PDF")
@@ -384,6 +388,11 @@ tr:nth-child(even) {{ background: #F5F8F9; }}
         document.setHtml(html_doc)
         document.print(printer)
         QMessageBox.information(self, "تصدير PDF", f"تم إنشاء كشف الرواتب:\n{path}")
+
+    def import_ods(self):
+        dialog = OdsImportDialog(self)
+        if dialog.exec():
+            self.load_month()
 
     def save_month(self):
         year, month = self.year.value(), self.month.currentData()
