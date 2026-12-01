@@ -1,3 +1,4 @@
+import calendar
 from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QTabWidget, QWidget,
@@ -440,19 +441,34 @@ class ModulesDialog(QDialog):
 
     def generate_payroll(self):
         year, month = self.pay_year.value(), self.pay_month.currentData()
-        on_date = f"{year:04d}-{month:02d}-01"
+        last_day = calendar.monthrange(year, month)[1]
+        on_date = f"{year:04d}-{month:02d}-{last_day:02d}"
         try:
             with get_connection() as conn:
                 conn.execute(
                     "INSERT INTO payroll_periods(year,month,status) VALUES(?,?,'مسودة') ON CONFLICT(year,month) DO NOTHING",
                     (year, month)
                 )
-                period = conn.execute("SELECT id FROM payroll_periods WHERE year=? AND month=?", (year, month)).fetchone()
-                employees = conn.execute("SELECT id,employee_number,first_name,last_name FROM employees WHERE status='نشط' ORDER BY employee_number").fetchall()
+                period = conn.execute(
+                    "SELECT id,status FROM payroll_periods WHERE year=? AND month=?",
+                    (year, month)
+                ).fetchone()
+                if period["status"] != "مسودة":
+                    raise ValueError("فترة الرواتب مغلقة أو معتمدة، ولا يمكن إعادة احتسابها.")
+                employees = conn.execute(
+                    "SELECT id,employee_number,first_name,last_name FROM employees WHERE status='نشط' ORDER BY employee_number"
+                ).fetchall()
                 results = []
                 for employee in employees:
+                    existing = conn.execute(
+                        "SELECT id,status FROM payroll_records WHERE period_id=? AND employee_id=?",
+                        (period["id"], employee["id"])
+                    ).fetchone()
+                    # Never alter an approved/closed employee payroll record.
+                    if existing and existing["status"] != "مسودة":
+                        continue
                     result = calculate_employee_pay(conn, employee["id"], on_date)
-                    cur = conn.execute(
+                    conn.execute(
                         """INSERT INTO payroll_records(period_id,employee_id,base_salary,bonuses,deductions,
                            gross_salary,cnas_base,taxable_base,cnas_employee,cnas_employer,irg,net_salary,rules_snapshot,status)
                            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'مسودة')
@@ -471,15 +487,14 @@ class ModulesDialog(QDialog):
                         "SELECT id FROM payroll_records WHERE period_id=? AND employee_id=?",
                         (period["id"], employee["id"])
                     ).fetchone()
-                    if record:
-                        conn.execute("DELETE FROM payroll_record_items WHERE payroll_record_id=?", (record["id"],))
-                        for item in result["items"]:
-                            conn.execute(
-                                """INSERT INTO payroll_record_items(payroll_record_id,component_code,component_name,
-                                   component_type,amount,cnas_included,taxable_included) VALUES(?,?,?,?,?,?,?)""",
-                                (record["id"], item["code"], item["name"], item["type"], item["amount"],
-                                 int(item["cnas_included"]), int(item["taxable_included"]))
-                            )
+                    conn.execute("DELETE FROM payroll_record_items WHERE payroll_record_id=?", (record["id"],))
+                    for item in result["items"]:
+                        conn.execute(
+                            """INSERT INTO payroll_record_items(payroll_record_id,component_code,component_name,
+                               component_type,amount,cnas_included,taxable_included) VALUES(?,?,?,?,?,?,?)""",
+                            (record["id"], item["code"], item["name"], item["type"], item["amount"],
+                             int(item["cnas_included"]), int(item["taxable_included"]))
+                        )
                     results.append((employee, result))
             self.pay_table.setRowCount(len(results))
             for i, (employee, result) in enumerate(results):
@@ -488,6 +503,9 @@ class ModulesDialog(QDialog):
                           result["gross_salary"], result["cnas_employee"], result["irg"], result["net_salary"]]
                 for j, value in enumerate(values):
                     self.pay_table.setItem(i, j, QTableWidgetItem(str(value)))
-            QMessageBox.information(self, "مسودة الرواتب", f"تم احتساب {len(results)} موظفاً وحفظ المسودة.")
+            QMessageBox.information(
+                self, "مسودة الرواتب",
+                f"تم احتساب {len(results)} موظفاً وحفظ المسودة. تم تجاوز أي كشف معتمد أو مغلق دون تغييره."
+            )
         except Exception as exc:
             QMessageBox.critical(self, "تعذر احتساب الرواتب", str(exc))
