@@ -37,3 +37,24 @@ def test_calculation_with_configured_rules():
     assert result["cnas_employer"] == 13000
     assert result["irg"] == 5000
     assert result["net_salary"] == 40500
+
+
+def test_calculation_rejects_gaps_in_irg_brackets():
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.executescript(SCHEMA)
+    conn.execute("""INSERT INTO employees(employee_number,first_name,last_name,hire_date,base_salary)
+                    VALUES('E2','Sara','Test','2026-01-01',50000)""")
+    conn.executemany("INSERT INTO tax_rules(rule_code,label,value,unit,effective_from) VALUES(?,?,?,?,?)", [
+        ("CNAS_EMPLOYEE","Test employee rate",9,"percent","2026-01-01"),
+        ("CNAS_EMPLOYER","Test employer rate",26,"percent","2026-01-01"),
+    ])
+    conn.executemany(
+        "INSERT INTO tax_brackets(rule_code,lower_bound,upper_bound,rate,effective_from) VALUES('IRG',?,?,?,'2026-01-01')",
+        [(0, 10000, 0), (12000, None, 20)]
+    )
+    try:
+        calculate_employee_pay(conn, 1, "2026-12-31")
+        assert False, "IRG gaps must be rejected"
+    except ValueError as exc:
+        assert "متصلة" in str(exc)
