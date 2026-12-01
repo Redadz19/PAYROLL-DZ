@@ -3,6 +3,7 @@ name: Build PAYROLL DZ for Windows
 on:
   workflow_dispatch:
   push:
+    tags: ['v*']
     branches: [main]
     paths:
       - '**.py'
@@ -11,7 +12,7 @@ on:
       - '.github/workflows/build-windows.yml'
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-windows:
@@ -48,6 +49,31 @@ jobs:
           path: installer-output/PAYROLL-DZ-Setup-*.exe
           if-no-files-found: error
           retention-days: 30
+      - name: Publish versioned GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem installer-output/PAYROLL-DZ-Setup-*.exe | Select-Object -First 1
+          if (-not $installer) { throw "Installer not found for release" }
+          $hash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLower()
+          $version = "${{ github.ref_name }}".TrimStart('v')
+          $manifest = @{
+            version = $version
+            download_url = "https://github.com/Redadz19/PAYROLL-DZ/releases/latest/download/PAYROLL-DZ-Setup.exe"
+            sha256 = $hash
+            changelog = "تحديث PAYROLL DZ الإصدار $version"
+          } | ConvertTo-Json
+          $manifest | Set-Content -Encoding utf8 PAYROLL-DZ-Update.json
+          Copy-Item $installer.FullName PAYROLL-DZ-Setup.exe
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: PAYROLL DZ ${{ github.ref_name }}
+          generate_release_notes: true
+          files: |
+            PAYROLL-DZ-Setup.exe
+            PAYROLL-DZ-Update.json
       - name: Upload portable
         uses: actions/upload-artifact@v4
         with:
