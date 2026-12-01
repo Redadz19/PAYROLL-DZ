@@ -37,7 +37,8 @@ jobs:
         shell: pwsh
         run: |
           pyinstaller --noconfirm --clean --windowed --name "PAYROLL DZ" --collect-all PySide6 --collect-all psycopg --collect-all dotenv main.py
-          Copy-Item database -Destination "dist/PAYROLL DZ/database" -Recurse
+          New-Item -ItemType Directory -Force "dist/PAYROLL DZ/_internal" | Out-Null
+          Copy-Item database -Destination "dist/PAYROLL DZ/_internal/database" -Recurse
           Copy-Item .env.example -Destination "dist/PAYROLL DZ/.env.example"
           Copy-Item README_AR.md -Destination "dist/PAYROLL DZ/README_AR.md"
 
