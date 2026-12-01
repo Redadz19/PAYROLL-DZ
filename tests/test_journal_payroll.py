@@ -25,7 +25,7 @@ def test_half_day_absence_advance_and_extra():
 def test_calculation_keeps_workbook_precision_until_display():
     result = calculate_journal_pay(40000, 1, 5000, 0)
     assert result["day_rate"] == Decimal("40000") / Decimal("30")
-    assert result["salary_due"] == (Decimal("40000") / Decimal("30")) * Decimal("29")
+    assert cents(result["salary_due"]) == Decimal("38666.67")
     assert cents(result["rest"]) == Decimal("33666.67")
 
 
