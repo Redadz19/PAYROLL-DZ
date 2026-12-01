@@ -25,3 +25,15 @@ def test_existing_payroll_records_can_be_migrated():
         conn.execute(f"ALTER TABLE payroll_records ADD COLUMN {column} {definition}")
     columns = {r[1] for r in conn.execute("PRAGMA table_info(payroll_records)")}
     assert set(MIGRATIONS["payroll_records"]) <= columns
+
+
+def test_existing_employees_can_be_migrated_with_department_id():
+    conn = sqlite3.connect(":memory:")
+    conn.execute("""CREATE TABLE employees (
+        id INTEGER PRIMARY KEY, employee_number TEXT NOT NULL UNIQUE,
+        first_name TEXT NOT NULL, last_name TEXT NOT NULL, hire_date TEXT NOT NULL
+    )""")
+    for column, definition in MIGRATIONS["employees"].items():
+        conn.execute(f"ALTER TABLE employees ADD COLUMN {column} {definition}")
+    columns = {r[1] for r in conn.execute("PRAGMA table_info(employees)")}
+    assert set(MIGRATIONS["employees"]) <= columns
