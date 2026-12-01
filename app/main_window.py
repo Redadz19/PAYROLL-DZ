@@ -3,7 +3,7 @@ from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, Q
     QPushButton, QLineEdit, QTableWidget, QTableWidgetItem, QHeaderView,
     QMessageBox, QFileDialog, QInputDialog)
 from .database import get_connection, backup_database, DB_PATH
-from .employee_dialog import EmployeeDialog
+from .employee_dialog import EmployeeDialog\nfrom .modules_dialog import ModulesDialog
 
 class MainWindow(QMainWindow):
     def __init__(self):
