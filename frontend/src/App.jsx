@@ -44,7 +44,6 @@ function Login({ onLogin }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [activeSection, setActiveSection] = useState("لوحة القيادة");
-  const [activeSection, setActiveSection] = useState("لوحة القيادة");
 
   async function submit(event) {
     event.preventDefault();
@@ -92,6 +91,7 @@ export default function App() {
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(Boolean(sessionStorage.getItem("payroll_token")));
   const [error, setError] = useState("");
+  const [activeSection, setActiveSection] = useState("لوحة القيادة");
 
   async function establishSession(accessToken) {
     const me = await apiRequest("/auth/me", accessToken);
