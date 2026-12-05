@@ -1,12 +1,40 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+
 from app.core.config import settings
 from app.api.routes import api_router
+from app.db.session import Base, engine
+# Import models so SQLAlchemy registers every table before create_all.
+from app.db import models  # noqa: F401
 
-app = FastAPI(title=settings.app_name, version="0.1.0", description="PAYROLL-DZ HR & Payroll API")
-app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Convenient first-run setup for local development. Production deployments
+    # should create/update schema through Alembic migrations instead.
+    if settings.app_env == "development":
+        Base.metadata.create_all(bind=engine)
+    yield
+
+
+app = FastAPI(
+    title=settings.app_name,
+    version="0.2.0",
+    description="PAYROLL-DZ HR & Payroll API",
+    lifespan=lifespan,
+)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 app.include_router(api_router, prefix=settings.api_v1_prefix)
+
 
 @app.get("/", tags=["system"])
 def root():
-    return {"name": settings.app_name, "status": "running", "version": "0.1.0"}
+    return {"name": settings.app_name, "status": "running", "version": "0.2.0"}
