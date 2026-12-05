@@ -5,6 +5,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.security import create_access_token, hash_password, verify_password
+from app.core.config import settings
 from app.db.models import Organization, Permission, Role, RolePermission, User, UserRole
 from app.db.session import get_db
 from app.api.auth_dependencies import get_current_active_user, require_permissions
@@ -25,7 +26,7 @@ def login(form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get
     return {
         "access_token": create_access_token(str(user.id)),
         "token_type": "bearer",
-        "expires_in": 60 * __import__("app.core.config", fromlist=["settings"]).settings.access_token_expire_minutes,
+        "expires_in": 60 * settings.access_token_expire_minutes,
     }
 
 
