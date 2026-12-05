@@ -1,0 +1,50 @@
+"""Integration smoke test for authentication, authorization and tenant isolation."""
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from app.core.security import hash_password
+from app.db import models  # noqa: F401
+from app.db.models import Organization, Permission, Role, RolePermission, User, UserRole
+from app.db.session import Base, SessionLocal, engine
+from app.main import app
+
+Base.metadata.drop_all(bind=engine)
+Base.metadata.create_all(bind=engine)
+
+with SessionLocal() as db:
+    org_a = Organization(legal_name="Test Organization A")
+    org_b = Organization(legal_name="Test Organization B")
+    db.add_all([org_a, org_b])
+    db.flush()
+    permission = Permission(code="hr:read", description="Read HR data")
+    role = Role(code="test_reader", name_ar="قارئ تجريبي", is_system=True)
+    db.add_all([permission, role])
+    db.flush()
+    db.add(RolePermission(role_id=role.id, permission_id=permission.id))
+    admin = User(username="testadmin", password_hash=hash_password("Admin-Test-Password-2026!"), is_superuser=True, is_active=True)
+    reader = User(username="testreader", password_hash=hash_password("Reader-Test-Password-2026!"), organization_id=org_a.id, is_active=True)
+    db.add_all([admin, reader])
+    db.flush()
+    db.add(UserRole(user_id=reader.id, role_id=role.id))
+    db.commit()
+    org_b_id = org_b.id
+
+with TestClient(app) as client:
+    assert client.get("/api/v1/hr/organizations").status_code == 401
+    login = client.post("/api/v1/auth/token", data={"username": "testadmin", "password": "Admin-Test-Password-2026!"})
+    assert login.status_code == 200, login.text
+    admin_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    assert client.get("/api/v1/auth/me", headers=admin_headers).status_code == 200
+    assert client.get("/api/v1/hr/organizations", headers=admin_headers).status_code == 200
+
+    reader_login = client.post("/api/v1/auth/token", data={"username": "testreader", "password": "Reader-Test-Password-2026!"})
+    assert reader_login.status_code == 200, reader_login.text
+    reader_headers = {"Authorization": f"Bearer {reader_login.json()['access_token']}"}
+    assert client.get("/api/v1/hr/organizations", headers=reader_headers).status_code == 200
+    assert client.get(f"/api/v1/hr/departments?organization_id={org_b_id}", headers=reader_headers).status_code == 403
+    assert client.post("/api/v1/hr/organizations", json={"legal_name": "Unauthorized Org"}, headers=reader_headers).status_code == 403
+
+    bad_login = client.post("/api/v1/auth/token", data={"username": "testadmin", "password": "wrong-password"})
+    assert bad_login.status_code == 401
+
+print("Authentication, permission enforcement and organization isolation checks passed.")
