@@ -3,13 +3,13 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.db.models import Department, Employee, EmploymentContract, Organization, Position
+from app.db.models import Department, Employee, EmployeeAssignment, EmploymentContract, Organization, Position
 from app.db.session import get_db
 from app.api.auth_dependencies import require_hr_access, require_permissions
 from app.db.models import User
 from app.schemas.hr import (
     DepartmentCreate, DepartmentRead, EmployeeCreate, EmployeeRead, EmployeeUpdate, EmploymentContractCreate, EmploymentContractRead,
-    OrganizationCreate, OrganizationRead, OrganizationUpdate, DepartmentUpdate, PositionCreate, PositionRead, PositionUpdate,
+    OrganizationCreate, OrganizationRead, OrganizationUpdate, DepartmentUpdate, PositionCreate, PositionRead, PositionUpdate,\n    EmployeeAssignmentCreate, EmployeeAssignmentRead,
 )
 
 router = APIRouter(prefix="/hr", tags=["human-resources"], dependencies=[Depends(require_hr_access)])
@@ -318,3 +318,85 @@ def archive_position(position_id: int, db: Session = Depends(get_db), current_us
     db.commit()
     db.refresh(position)
     return position
+
+
+
+@router.post(
+    "/employees/{employee_id}/assignments",
+    response_model=EmployeeAssignmentRead,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_permissions("hr:write"))],
+)
+def create_employee_assignment(
+    employee_id: int,
+    payload: EmployeeAssignmentCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_hr_access),
+):
+    employee = db.get(Employee, employee_id)
+    if employee is None:
+        raise HTTPException(status_code=404, detail="الموظف غير موجود")
+    _ensure_tenant_access(current_user, employee.organization_id)
+    if payload.effective_to is not None and payload.effective_to < payload.effective_from:
+        raise HTTPException(status_code=400, detail="تاريخ نهاية التكليف يسبق تاريخ بدايته")
+    if payload.department_id is not None:
+        department = db.get(Department, payload.department_id)
+        if department is None or department.organization_id != employee.organization_id:
+            raise HTTPException(status_code=400, detail="القسم غير صالح أو تابع لمؤسسة أخرى")
+    if payload.position_id is not None:
+        position = db.get(Position, payload.position_id)
+        if position is None or position.organization_id != employee.organization_id:
+            raise HTTPException(status_code=400, detail="المنصب غير صالح أو تابع لمؤسسة أخرى")
+
+    latest = db.scalar(
+        select(EmployeeAssignment)
+        .where(EmployeeAssignment.employee_id == employee_id)
+        .order_by(EmployeeAssignment.effective_from.desc(), EmployeeAssignment.id.desc())
+        .limit(1)
+    )
+    if latest is not None and payload.effective_from <= latest.effective_from:
+        raise HTTPException(
+            status_code=409,
+            detail="يجب أن يكون تاريخ سريان التعيين الجديد لاحقاً لآخر تعيين مسجل",
+        )
+
+    if latest is not None and latest.effective_to is None:
+        from datetime import timedelta
+        latest.effective_to = payload.effective_from - timedelta(days=1)
+
+    assignment = EmployeeAssignment(employee_id=employee_id, **payload.model_dump())
+    db.add(assignment)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="تعذر حفظ سجل التعيين بسبب تعارض في البيانات")
+    db.refresh(assignment)
+
+    # Keep the employee's current directory fields aligned with the newest effective assignment.
+    from datetime import date as date_type
+    if assignment.effective_from <= date_type.today():
+        employee.department_id = assignment.department_id
+        employee.position_id = assignment.position_id
+        db.commit()
+    return assignment
+
+
+@router.get(
+    "/employees/{employee_id}/assignments",
+    response_model=list[EmployeeAssignmentRead],
+)
+def list_employee_assignments(
+    employee_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_hr_access),
+):
+    employee = db.get(Employee, employee_id)
+    if employee is None:
+        raise HTTPException(status_code=404, detail="الموظف غير موجود")
+    _ensure_tenant_access(current_user, employee.organization_id)
+    return db.scalars(
+        select(EmployeeAssignment)
+        .where(EmployeeAssignment.employee_id == employee_id)
+        .order_by(EmployeeAssignment.effective_from.desc(), EmployeeAssignment.id.desc())
+    ).all()
