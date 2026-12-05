@@ -5,12 +5,13 @@ from sqlalchemy.orm import Session
 
 from app.db.models import Department, Employee, EmploymentContract, Organization, Position
 from app.db.session import get_db
+from app.api.auth_dependencies import require_permissions
 from app.schemas.hr import (
     DepartmentCreate, DepartmentRead, EmployeeCreate, EmployeeRead, EmploymentContractCreate, EmploymentContractRead,
     OrganizationCreate, OrganizationRead, PositionCreate, PositionRead,
 )
 
-router = APIRouter(prefix="/hr", tags=["human-resources"])
+router = APIRouter(prefix="/hr", tags=["human-resources"], dependencies=[Depends(require_permissions("hr:read"))])
 
 
 def _organization_or_404(db: Session, organization_id: int) -> Organization:
@@ -20,7 +21,7 @@ def _organization_or_404(db: Session, organization_id: int) -> Organization:
     return organization
 
 
-@router.post("/organizations", response_model=OrganizationRead, status_code=status.HTTP_201_CREATED)
+@router.post("/organizations", response_model=OrganizationRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_permissions("hr:write"))])
 def create_organization(payload: OrganizationCreate, db: Session = Depends(get_db)):
     organization = Organization(**payload.model_dump())
     db.add(organization)
@@ -39,7 +40,7 @@ def list_organizations(skip: int = 0, limit: int = 100, db: Session = Depends(ge
     return db.scalars(select(Organization).order_by(Organization.legal_name).offset(skip).limit(limit)).all()
 
 
-@router.post("/departments", response_model=DepartmentRead, status_code=status.HTTP_201_CREATED)
+@router.post("/departments", response_model=DepartmentRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_permissions("hr:write"))])
 def create_department(payload: DepartmentCreate, db: Session = Depends(get_db)):
     _organization_or_404(db, payload.organization_id)
     if payload.parent_id is not None:
@@ -66,7 +67,7 @@ def list_departments(organization_id: int, skip: int = 0, limit: int = 200, db: 
     ).all()
 
 
-@router.post("/positions", response_model=PositionRead, status_code=status.HTTP_201_CREATED)
+@router.post("/positions", response_model=PositionRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_permissions("hr:write"))])
 def create_position(payload: PositionCreate, db: Session = Depends(get_db)):
     _organization_or_404(db, payload.organization_id)
     position = Position(**payload.model_dump())
@@ -89,7 +90,7 @@ def list_positions(organization_id: int, skip: int = 0, limit: int = 200, db: Se
     ).all()
 
 
-@router.post("/employees", response_model=EmployeeRead, status_code=status.HTTP_201_CREATED)
+@router.post("/employees", response_model=EmployeeRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_permissions("hr:write"))])
 def create_employee(payload: EmployeeCreate, db: Session = Depends(get_db)):
     _organization_or_404(db, payload.organization_id)
     if payload.department_id is not None:
@@ -162,7 +163,7 @@ def hr_summary(db: Session = Depends(get_db)):
     }
 
 
-@router.post("/employees/{employee_id}/contracts", response_model=EmploymentContractRead, status_code=status.HTTP_201_CREATED)
+@router.post("/employees/{employee_id}/contracts", response_model=EmploymentContractRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_permissions("hr:write"))])
 def create_employment_contract(
     employee_id: int,
     payload: EmploymentContractCreate,
