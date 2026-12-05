@@ -19,7 +19,7 @@ class Settings(BaseSettings):
         if self.access_token_expire_minutes < 5 or self.access_token_expire_minutes > 1440:
             raise ValueError("ACCESS_TOKEN_EXPIRE_MINUTES must be between 5 and 1440")
         if self.app_env.lower() == "production":
-            if self.secret_key == "development-only-change-this-secret" or self.secret_key.lower().startswith("replace-with") or len(self.secret_key) < 32:
+            if self.secret_key == "development-only-change-this-secret" or (self.secret_key.lower().startswith("replace-with") or self.secret_key.lower().startswith("change-this")) or len(self.secret_key) < 32:
                 raise ValueError("Production requires a unique SECRET_KEY of at least 32 characters")
         return self
 
