@@ -34,6 +34,11 @@ jobs:
           DATABASE_URL: sqlite:///./ci_auth.db
           SECRET_KEY: ci-test-secret-key-with-at-least-32-characters
         run: python scripts/verify_auth.py
+      - name: Verify payroll calculation engine
+        env:
+          APP_ENV: test
+          DATABASE_URL: sqlite:///./ci_payroll_engine.db
+        run: python scripts/verify_payroll_engine.py
       - name: Verify database metadata and application import
         env:
           APP_ENV: development
