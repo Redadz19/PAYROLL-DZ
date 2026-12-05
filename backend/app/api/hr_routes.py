@@ -1,0 +1,162 @@
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.db.models import Department, Employee, Organization, Position
+from app.db.session import get_db
+from app.schemas.hr import (
+    DepartmentCreate, DepartmentRead, EmployeeCreate, EmployeeRead,
+    OrganizationCreate, OrganizationRead, PositionCreate, PositionRead,
+)
+
+router = APIRouter(prefix="/hr", tags=["human-resources"])
+
+
+def _organization_or_404(db: Session, organization_id: int) -> Organization:
+    organization = db.get(Organization, organization_id)
+    if organization is None:
+        raise HTTPException(status_code=404, detail="المؤسسة غير موجودة")
+    return organization
+
+
+@router.post("/organizations", response_model=OrganizationRead, status_code=status.HTTP_201_CREATED)
+def create_organization(payload: OrganizationCreate, db: Session = Depends(get_db)):
+    organization = Organization(**payload.model_dump())
+    db.add(organization)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="رقم التعريف الجبائي مسجل مسبقاً")
+    db.refresh(organization)
+    return organization
+
+
+@router.get("/organizations", response_model=list[OrganizationRead])
+def list_organizations(skip: int = 0, limit: int = 100, db: Session = Depends(get_db)):
+    limit = min(max(limit, 1), 200)
+    return db.scalars(select(Organization).order_by(Organization.legal_name).offset(skip).limit(limit)).all()
+
+
+@router.post("/departments", response_model=DepartmentRead, status_code=status.HTTP_201_CREATED)
+def create_department(payload: DepartmentCreate, db: Session = Depends(get_db)):
+    _organization_or_404(db, payload.organization_id)
+    if payload.parent_id is not None:
+        parent = db.get(Department, payload.parent_id)
+        if parent is None or parent.organization_id != payload.organization_id:
+            raise HTTPException(status_code=400, detail="القسم الأب غير صالح أو تابع لمؤسسة أخرى")
+    department = Department(**payload.model_dump())
+    db.add(department)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="رمز القسم مستخدم داخل المؤسسة")
+    db.refresh(department)
+    return department
+
+
+@router.get("/departments", response_model=list[DepartmentRead])
+def list_departments(organization_id: int, skip: int = 0, limit: int = 200, db: Session = Depends(get_db)):
+    _organization_or_404(db, organization_id)
+    return db.scalars(
+        select(Department).where(Department.organization_id == organization_id)
+        .order_by(Department.code).offset(skip).limit(min(max(limit, 1), 500))
+    ).all()
+
+
+@router.post("/positions", response_model=PositionRead, status_code=status.HTTP_201_CREATED)
+def create_position(payload: PositionCreate, db: Session = Depends(get_db)):
+    _organization_or_404(db, payload.organization_id)
+    position = Position(**payload.model_dump())
+    db.add(position)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="رمز المنصب مستخدم داخل المؤسسة")
+    db.refresh(position)
+    return position
+
+
+@router.get("/positions", response_model=list[PositionRead])
+def list_positions(organization_id: int, skip: int = 0, limit: int = 200, db: Session = Depends(get_db)):
+    _organization_or_404(db, organization_id)
+    return db.scalars(
+        select(Position).where(Position.organization_id == organization_id)
+        .order_by(Position.code).offset(skip).limit(min(max(limit, 1), 500))
+    ).all()
+
+
+@router.post("/employees", response_model=EmployeeRead, status_code=status.HTTP_201_CREATED)
+def create_employee(payload: EmployeeCreate, db: Session = Depends(get_db)):
+    _organization_or_404(db, payload.organization_id)
+    if payload.department_id is not None:
+        department = db.get(Department, payload.department_id)
+        if department is None or department.organization_id != payload.organization_id:
+            raise HTTPException(status_code=400, detail="القسم غير صالح أو تابع لمؤسسة أخرى")
+    if payload.position_id is not None:
+        position = db.get(Position, payload.position_id)
+        if position is None or position.organization_id != payload.organization_id:
+            raise HTTPException(status_code=400, detail="المنصب غير صالح أو تابع لمؤسسة أخرى")
+    employee = Employee(**payload.model_dump())
+    db.add(employee)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="رقم الموظف أو رقم التعريف الوطني مسجل مسبقاً")
+    db.refresh(employee)
+    return employee
+
+
+@router.get("/employees", response_model=list[EmployeeRead])
+def list_employees(
+    organization_id: int,
+    search: str | None = None,
+    employment_status: str | None = None,
+    skip: int = 0,
+    limit: int = 100,
+    db: Session = Depends(get_db),
+):
+    _organization_or_404(db, organization_id)
+    query = select(Employee).where(Employee.organization_id == organization_id)
+    if search:
+        term = f"%{search.strip()}%"
+        query = query.where(
+            Employee.employee_code.ilike(term)
+            | Employee.first_name_ar.ilike(term)
+            | Employee.last_name_ar.ilike(term)
+            | Employee.national_id.ilike(term)
+        )
+    if employment_status:
+        query = query.where(Employee.employment_status == employment_status)
+    return db.scalars(
+        query.order_by(Employee.last_name_ar, Employee.first_name_ar)
+        .offset(skip).limit(min(max(limit, 1), 500))
+    ).all()
+
+
+@router.get("/employees/{employee_id}", response_model=EmployeeRead)
+def get_employee(employee_id: int, db: Session = Depends(get_db)):
+    employee = db.get(Employee, employee_id)
+    if employee is None:
+        raise HTTPException(status_code=404, detail="الموظف غير موجود")
+    return employee
+
+
+@router.get("/summary", tags=["dashboard"])
+def hr_summary(db: Session = Depends(get_db)):
+    total = db.scalar(select(func.count(Employee.id))) or 0
+    active = db.scalar(
+        select(func.count(Employee.id)).where(Employee.employment_status == "active")
+    ) or 0
+    organizations = db.scalar(select(func.count(Organization.id))) or 0
+    return {
+        "organizations_total": organizations,
+        "employees_total": total,
+        "employees_active": active,
+        "employees_inactive": total - active,
+        "data_state": "populated" if total or organizations else "empty",
+    }
