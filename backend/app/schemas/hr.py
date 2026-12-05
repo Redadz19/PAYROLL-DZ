@@ -142,3 +142,29 @@ class EmployeeUpdate(BaseModel):
     phone: str | None = Field(default=None, max_length=40)
     employment_status: str | None = Field(default=None, pattern="^(active|suspended|terminated|retired)$")
     notes: str | None = None
+
+
+class OrganizationUpdate(BaseModel):
+    legal_name: str | None = Field(default=None, min_length=2, max_length=200)
+    trade_name: str | None = Field(default=None, max_length=200)
+    tax_id: str | None = Field(default=None, max_length=40)
+    registration_number: str | None = Field(default=None, max_length=60)
+    address: str | None = None
+    phone: str | None = Field(default=None, max_length=40)
+    email: str | None = Field(default=None, max_length=254)
+    is_active: bool | None = None
+
+
+class DepartmentUpdate(BaseModel):
+    code: str | None = Field(default=None, min_length=1, max_length=30)
+    name_ar: str | None = Field(default=None, min_length=1, max_length=160)
+    name_fr: str | None = Field(default=None, max_length=160)
+    parent_id: int | None = None
+    is_active: bool | None = None
+
+
+class PositionUpdate(BaseModel):
+    code: str | None = Field(default=None, min_length=1, max_length=30)
+    title_ar: str | None = Field(default=None, min_length=1, max_length=160)
+    title_fr: str | None = Field(default=None, max_length=160)
+    is_active: bool | None = None
