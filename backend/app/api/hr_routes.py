@@ -9,7 +9,7 @@ from app.api.auth_dependencies import require_hr_access, require_permissions
 from app.db.models import User
 from app.schemas.hr import (
     DepartmentCreate, DepartmentRead, EmployeeCreate, EmployeeRead, EmployeeUpdate, EmploymentContractCreate, EmploymentContractRead,
-    OrganizationCreate, OrganizationRead, PositionCreate, PositionRead,
+    OrganizationCreate, OrganizationRead, OrganizationUpdate, DepartmentUpdate, PositionCreate, PositionRead, PositionUpdate,
 )
 
 router = APIRouter(prefix="/hr", tags=["human-resources"], dependencies=[Depends(require_hr_access)])
@@ -227,3 +227,94 @@ def list_employment_contracts(employee_id: int, db: Session = Depends(get_db)):
         .where(EmploymentContract.employee_id == employee_id)
         .order_by(EmploymentContract.start_date.desc())
     ).all()
+
+
+def _ensure_tenant_access(current_user: User, organization_id: int) -> None:
+    if not current_user.is_superuser and current_user.organization_id != organization_id:
+        raise HTTPException(status_code=403, detail="لا يمكنك الوصول إلى بيانات مؤسسة أخرى")
+
+
+@router.patch("/organizations/{organization_id}", response_model=OrganizationRead, dependencies=[Depends(require_permissions("users:manage"))])
+def update_organization(organization_id: int, payload: OrganizationUpdate, db: Session = Depends(get_db)):
+    organization = _organization_or_404(db, organization_id)
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        setattr(organization, field, value)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="رقم التعريف الجبائي مسجل مسبقاً")
+    db.refresh(organization)
+    return organization
+
+
+@router.delete("/organizations/{organization_id}", response_model=OrganizationRead, dependencies=[Depends(require_permissions("users:manage"))])
+def archive_organization(organization_id: int, db: Session = Depends(get_db)):
+    organization = _organization_or_404(db, organization_id)
+    organization.is_active = False
+    db.commit()
+    db.refresh(organization)
+    return organization
+
+
+@router.patch("/departments/{department_id}", response_model=DepartmentRead, dependencies=[Depends(require_permissions("hr:write"))])
+def update_department(department_id: int, payload: DepartmentUpdate, db: Session = Depends(get_db), current_user: User = Depends(require_hr_access)):
+    department = db.get(Department, department_id)
+    if department is None:
+        raise HTTPException(status_code=404, detail="القسم غير موجود")
+    _ensure_tenant_access(current_user, department.organization_id)
+    changes = payload.model_dump(exclude_unset=True)
+    if "parent_id" in changes and changes["parent_id"] is not None:
+        parent = db.get(Department, changes["parent_id"])
+        if parent is None or parent.organization_id != department.organization_id or parent.id == department.id:
+            raise HTTPException(status_code=400, detail="القسم الأب غير صالح")
+    for field, value in changes.items():
+        setattr(department, field, value)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="رمز القسم مستخدم داخل المؤسسة")
+    db.refresh(department)
+    return department
+
+
+@router.delete("/departments/{department_id}", response_model=DepartmentRead, dependencies=[Depends(require_permissions("hr:write"))])
+def archive_department(department_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_hr_access)):
+    department = db.get(Department, department_id)
+    if department is None:
+        raise HTTPException(status_code=404, detail="القسم غير موجود")
+    _ensure_tenant_access(current_user, department.organization_id)
+    department.is_active = False
+    db.commit()
+    db.refresh(department)
+    return department
+
+
+@router.patch("/positions/{position_id}", response_model=PositionRead, dependencies=[Depends(require_permissions("hr:write"))])
+def update_position(position_id: int, payload: PositionUpdate, db: Session = Depends(get_db), current_user: User = Depends(require_hr_access)):
+    position = db.get(Position, position_id)
+    if position is None:
+        raise HTTPException(status_code=404, detail="المنصب غير موجود")
+    _ensure_tenant_access(current_user, position.organization_id)
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        setattr(position, field, value)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="رمز المنصب مستخدم داخل المؤسسة")
+    db.refresh(position)
+    return position
+
+
+@router.delete("/positions/{position_id}", response_model=PositionRead, dependencies=[Depends(require_permissions("hr:write"))])
+def archive_position(position_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_hr_access)):
+    position = db.get(Position, position_id)
+    if position is None:
+        raise HTTPException(status_code=404, detail="المنصب غير موجود")
+    _ensure_tenant_access(current_user, position.organization_id)
+    position.is_active = False
+    db.commit()
+    db.refresh(position)
+    return position
