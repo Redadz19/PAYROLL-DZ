@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -107,8 +108,8 @@ class EmploymentContractCreate(BaseModel):
     contract_type: str = Field(min_length=1, max_length=40)
     start_date: date
     end_date: date | None = None
-    weekly_hours: float | None = Field(default=None, gt=0, le=168)
-    contractual_base_salary: float | None = Field(default=None, ge=0)
+    weekly_hours: Decimal | None = Field(default=None, gt=0, le=168)
+    contractual_base_salary: Decimal | None = Field(default=None, ge=0)
     status: str = Field(default="active", pattern="^(active|expired|terminated|suspended)$")
     notes: str | None = None
 
@@ -120,7 +121,7 @@ class EmploymentContractRead(ORMModel):
     contract_type: str
     start_date: date
     end_date: date | None
-    weekly_hours: float | None
-    contractual_base_salary: float | None
+    weekly_hours: Decimal | None
+    contractual_base_salary: Decimal | None
     status: str
     created_at: datetime
