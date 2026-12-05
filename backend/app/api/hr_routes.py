@@ -8,7 +8,7 @@ from app.db.session import get_db
 from app.api.auth_dependencies import require_hr_access, require_permissions
 from app.db.models import User
 from app.schemas.hr import (
-    DepartmentCreate, DepartmentRead, EmployeeCreate, EmployeeRead, EmploymentContractCreate, EmploymentContractRead,
+    DepartmentCreate, DepartmentRead, EmployeeCreate, EmployeeRead, EmployeeUpdate, EmploymentContractCreate, EmploymentContractRead,
     OrganizationCreate, OrganizationRead, PositionCreate, PositionRead,
 )
 
@@ -141,6 +141,34 @@ def list_employees(
         query.order_by(Employee.last_name_ar, Employee.first_name_ar)
         .offset(skip).limit(min(max(limit, 1), 500))
     ).all()
+
+
+@router.patch("/employees/{employee_id}", response_model=EmployeeRead, dependencies=[Depends(require_permissions("hr:write"))])
+def update_employee(employee_id: int, payload: EmployeeUpdate, db: Session = Depends(get_db)):
+    employee = db.get(Employee, employee_id)
+    if employee is None:
+        raise HTTPException(status_code=404, detail="الموظف غير موجود")
+    changes = payload.model_dump(exclude_unset=True)
+    for required_field in ("employee_code", "first_name_ar", "last_name_ar", "employment_status"):
+        if required_field in changes and changes[required_field] is None:
+            raise HTTPException(status_code=422, detail=f"الحقل {required_field} لا يقبل قيمة فارغة")
+    if changes.get("department_id") is not None:
+        department = db.get(Department, changes["department_id"])
+        if department is None or department.organization_id != employee.organization_id:
+            raise HTTPException(status_code=400, detail="القسم غير صالح أو تابع لمؤسسة أخرى")
+    if changes.get("position_id") is not None:
+        position = db.get(Position, changes["position_id"])
+        if position is None or position.organization_id != employee.organization_id:
+            raise HTTPException(status_code=400, detail="المنصب غير صالح أو تابع لمؤسسة أخرى")
+    for field, value in changes.items():
+        setattr(employee, field, value)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="رقم الموظف أو رقم التعريف الوطني مستخدم مسبقاً")
+    db.refresh(employee)
+    return employee
 
 
 @router.get("/employees/{employee_id}", response_model=EmployeeRead)
