@@ -125,3 +125,20 @@ class EmploymentContractRead(ORMModel):
     contractual_base_salary: Decimal | None
     status: str
     created_at: datetime
+
+
+class EmployeeUpdate(BaseModel):
+    employee_code: str | None = Field(default=None, min_length=1, max_length=40)
+    first_name_ar: str | None = Field(default=None, min_length=1, max_length=100)
+    last_name_ar: str | None = Field(default=None, min_length=1, max_length=100)
+    first_name_fr: str | None = Field(default=None, max_length=100)
+    last_name_fr: str | None = Field(default=None, max_length=100)
+    national_id: str | None = Field(default=None, max_length=30)
+    date_of_birth: date | None = None
+    hire_date: date | None = None
+    department_id: int | None = None
+    position_id: int | None = None
+    email: str | None = Field(default=None, max_length=254)
+    phone: str | None = Field(default=None, max_length=40)
+    employment_status: str | None = Field(default=None, pattern="^(active|suspended|terminated|retired)$")
+    notes: str | None = None
