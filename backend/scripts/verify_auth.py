@@ -62,6 +62,18 @@ with TestClient(app) as client:
     assert employee_b.status_code == 201, employee_b.text
     employee_a_id = employee_a.json()["id"]
     employee_b_id = employee_b.json()["id"]
+    assignment = client.post(
+        f"/api/v1/hr/employees/{employee_a_id}/assignments",
+        headers=admin_headers,
+        json={"effective_from": "2024-01-01", "reason": "Initial assignment"},
+    )
+    assert assignment.status_code == 201, assignment.text
+    assignment_id = assignment.json()["id"]
+    history = client.get(
+        f"/api/v1/hr/employees/{employee_a_id}/assignments",
+        headers=admin_headers,
+    )
+    assert history.status_code == 200 and len(history.json()) == 1, history.text
     changed = client.patch(f"/api/v1/hr/employees/{employee_a_id}", headers=admin_headers, json={"phone": "0550000000"})
     assert changed.status_code == 200, changed.text
 
@@ -72,6 +84,13 @@ with TestClient(app) as client:
     assert client.get(f"/api/v1/hr/employees?organization_id={org_a_id}", headers=reader_headers).status_code == 200
     assert client.get(f"/api/v1/hr/employees/{employee_b_id}", headers=reader_headers).status_code == 403
     assert client.patch(f"/api/v1/hr/employees/{employee_a_id}", headers=reader_headers, json={"phone": "0551111111"}).status_code == 403
+    assert client.get(f"/api/v1/hr/employees/{employee_a_id}/assignments", headers=reader_headers).status_code == 200
+    assert client.get(f"/api/v1/hr/employees/{employee_b_id}/assignments", headers=reader_headers).status_code == 403
+    assert client.post(
+        f"/api/v1/hr/employees/{employee_a_id}/assignments",
+        headers=reader_headers,
+        json={"effective_from": "2025-01-01"},
+    ).status_code == 403
     assert client.get(f"/api/v1/hr/departments?organization_id={org_b_id}", headers=reader_headers).status_code == 403
     assert client.post("/api/v1/hr/organizations", json={"legal_name": "Unauthorized Org"}, headers=reader_headers).status_code == 403
 
