@@ -359,6 +359,11 @@ def create_employee_assignment(
             status_code=409,
             detail="يجب أن يكون تاريخ سريان التعيين الجديد لاحقاً لآخر تعيين مسجل",
         )
+    if latest is not None and latest.effective_to is not None and latest.effective_to >= payload.effective_from:
+        raise HTTPException(
+            status_code=409,
+            detail="فترة التعيين الجديدة تتداخل مع فترة تعيين مسجلة",
+        )
 
     if latest is not None and latest.effective_to is None:
         from datetime import timedelta
