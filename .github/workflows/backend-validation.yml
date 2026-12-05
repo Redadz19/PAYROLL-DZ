@@ -28,7 +28,13 @@ jobs:
           pip install -r requirements.txt
       - name: Compile Python modules
         run: python -m compileall -q app
-      - name: Verify authentication and tenant isolation\n        env:\n          APP_ENV: test\n          DATABASE_URL: sqlite:///./ci_auth.db\n          SECRET_KEY: ci-test-secret-key-with-at-least-32-characters\n        run: python scripts/verify_auth.py\n      - name: Verify database metadata and application import
+      - name: Verify authentication and tenant isolation
+        env:
+          APP_ENV: test
+          DATABASE_URL: sqlite:///./ci_auth.db
+          SECRET_KEY: ci-test-secret-key-with-at-least-32-characters
+        run: python scripts/verify_auth.py
+      - name: Verify database metadata and application import
         env:
           APP_ENV: development
           DATABASE_URL: sqlite:///./ci_payroll_dz.db
