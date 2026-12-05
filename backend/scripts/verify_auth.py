@@ -86,7 +86,8 @@ with TestClient(app) as client:
         f"/api/v1/hr/employees/{employee_a_id}/assignments",
         headers=admin_headers,
     )
-    assert history.status_code == 200 and len(history.json()) == 2, history.text\n    assert history.json()[1]["effective_to"] == "2024-12-31", history.text
+    assert history.status_code == 200 and len(history.json()) == 2, history.text
+    assert history.json()[1]["effective_to"] == "2024-12-31", history.text
     changed = client.patch(f"/api/v1/hr/employees/{employee_a_id}", headers=admin_headers, json={"phone": "0550000000"})
     assert changed.status_code == 200, changed.text
 
