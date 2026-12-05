@@ -25,7 +25,7 @@ def login(form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get
     return {
         "access_token": create_access_token(str(user.id)),
         "token_type": "bearer",
-        "expires_in": 60 * 30,
+        "expires_in": 60 * __import__("app.core.config", fromlist=["settings"]).settings.access_token_expire_minutes,
     }
 
 
