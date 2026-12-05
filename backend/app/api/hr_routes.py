@@ -5,13 +5,14 @@ from sqlalchemy.orm import Session
 
 from app.db.models import Department, Employee, EmploymentContract, Organization, Position
 from app.db.session import get_db
-from app.api.auth_dependencies import require_permissions
+from app.api.auth_dependencies import require_hr_access, require_permissions
+from app.db.models import User
 from app.schemas.hr import (
     DepartmentCreate, DepartmentRead, EmployeeCreate, EmployeeRead, EmploymentContractCreate, EmploymentContractRead,
     OrganizationCreate, OrganizationRead, PositionCreate, PositionRead,
 )
 
-router = APIRouter(prefix="/hr", tags=["human-resources"], dependencies=[Depends(require_permissions("hr:read"))])
+router = APIRouter(prefix="/hr", tags=["human-resources"], dependencies=[Depends(require_hr_access)])
 
 
 def _organization_or_404(db: Session, organization_id: int) -> Organization:
@@ -21,7 +22,7 @@ def _organization_or_404(db: Session, organization_id: int) -> Organization:
     return organization
 
 
-@router.post("/organizations", response_model=OrganizationRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_permissions("hr:write"))])
+@router.post("/organizations", response_model=OrganizationRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_permissions("users:manage"))])
 def create_organization(payload: OrganizationCreate, db: Session = Depends(get_db)):
     organization = Organization(**payload.model_dump())
     db.add(organization)
@@ -35,9 +36,12 @@ def create_organization(payload: OrganizationCreate, db: Session = Depends(get_d
 
 
 @router.get("/organizations", response_model=list[OrganizationRead])
-def list_organizations(skip: int = 0, limit: int = 100, db: Session = Depends(get_db)):
+def list_organizations(skip: int = 0, limit: int = 100, db: Session = Depends(get_db), current_user: User = Depends(require_hr_access)):
     limit = min(max(limit, 1), 200)
-    return db.scalars(select(Organization).order_by(Organization.legal_name).offset(skip).limit(limit)).all()
+    query = select(Organization)
+    if not current_user.is_superuser:
+        query = query.where(Organization.id == current_user.organization_id)
+    return db.scalars(query.order_by(Organization.legal_name).offset(skip).limit(limit)).all()
 
 
 @router.post("/departments", response_model=DepartmentRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_permissions("hr:write"))])
@@ -148,12 +152,14 @@ def get_employee(employee_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/summary", tags=["dashboard"])
-def hr_summary(db: Session = Depends(get_db)):
-    total = db.scalar(select(func.count(Employee.id))) or 0
+def hr_summary(db: Session = Depends(get_db), current_user: User = Depends(require_hr_access)):
+    employee_filter = [] if current_user.is_superuser else [Employee.organization_id == current_user.organization_id]
+    organization_filter = [] if current_user.is_superuser else [Organization.id == current_user.organization_id]
+    total = db.scalar(select(func.count(Employee.id)).where(*employee_filter)) or 0
     active = db.scalar(
-        select(func.count(Employee.id)).where(Employee.employment_status == "active")
+        select(func.count(Employee.id)).where(Employee.employment_status == "active", *employee_filter)
     ) or 0
-    organizations = db.scalar(select(func.count(Organization.id))) or 0
+    organizations = db.scalar(select(func.count(Organization.id)).where(*organization_filter)) or 0
     return {
         "organizations_total": organizations,
         "employees_total": total,
