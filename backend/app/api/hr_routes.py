@@ -3,10 +3,10 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.db.models import Department, Employee, Organization, Position
+from app.db.models import Department, Employee, EmploymentContract, Organization, Position
 from app.db.session import get_db
 from app.schemas.hr import (
-    DepartmentCreate, DepartmentRead, EmployeeCreate, EmployeeRead,
+    DepartmentCreate, DepartmentRead, EmployeeCreate, EmployeeRead, EmploymentContractCreate, EmploymentContractRead,
     OrganizationCreate, OrganizationRead, PositionCreate, PositionRead,
 )
 
@@ -160,3 +160,35 @@ def hr_summary(db: Session = Depends(get_db)):
         "employees_inactive": total - active,
         "data_state": "populated" if total or organizations else "empty",
     }
+
+
+@router.post("/employees/{employee_id}/contracts", response_model=EmploymentContractRead, status_code=status.HTTP_201_CREATED)
+def create_employment_contract(
+    employee_id: int,
+    payload: EmploymentContractCreate,
+    db: Session = Depends(get_db),
+):
+    if payload.employee_id != employee_id:
+        raise HTTPException(status_code=400, detail="معرّف الموظف في المسار والطلب غير متطابق")
+    employee = db.get(Employee, employee_id)
+    if employee is None:
+        raise HTTPException(status_code=404, detail="الموظف غير موجود")
+    if payload.end_date is not None and payload.end_date < payload.start_date:
+        raise HTTPException(status_code=400, detail="تاريخ نهاية العقد يسبق تاريخ بدايته")
+    contract = EmploymentContract(**payload.model_dump())
+    db.add(contract)
+    db.commit()
+    db.refresh(contract)
+    return contract
+
+
+@router.get("/employees/{employee_id}/contracts", response_model=list[EmploymentContractRead])
+def list_employment_contracts(employee_id: int, db: Session = Depends(get_db)):
+    employee = db.get(Employee, employee_id)
+    if employee is None:
+        raise HTTPException(status_code=404, detail="الموظف غير موجود")
+    return db.scalars(
+        select(EmploymentContract)
+        .where(EmploymentContract.employee_id == employee_id)
+        .order_by(EmploymentContract.start_date.desc())
+    ).all()
