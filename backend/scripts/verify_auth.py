@@ -5,11 +5,21 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from pydantic import ValidationError
+
+from app.core.config import Settings
 from app.core.security import hash_password
 from app.db import models  # noqa: F401
 from app.db.models import Organization, Permission, Role, RolePermission, User, UserRole
 from app.db.session import Base, SessionLocal, engine
 from app.main import app
+
+try:
+    Settings(app_env="production", secret_key="change-this-placeholder-secret-that-is-long-enough")
+    raise AssertionError("Production accepted an example secret")
+except ValidationError:
+    pass
+Settings(app_env="production", secret_key="valid-production-secret-value-1234567890")
 
 Base.metadata.drop_all(bind=engine)
 Base.metadata.create_all(bind=engine)
