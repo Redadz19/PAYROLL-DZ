@@ -13,7 +13,7 @@ from sqlalchemy import select
 
 from app.core.security import hash_password
 from app.db.models import Permission, Role, RolePermission, User
-from app.db.session import Base, SessionLocal, engine
+from app.db.session import SessionLocal
 from app.db import models  # noqa: F401
 
 
@@ -39,7 +39,6 @@ def main():
     confirmation = getpass("أعد كلمة المرور: ")
     if len(password) < 12 or password != confirmation:
         raise SystemExit("كلمة المرور غير مطابقة أو أقصر من 12 حرفاً.")
-    Base.metadata.create_all(bind=engine)
     with SessionLocal() as db:
         existing = db.scalar(select(User).where(User.username == username))
         if existing is not None:
