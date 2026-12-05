@@ -99,3 +99,28 @@ class EmployeeRead(ORMModel):
     phone: str | None
     employment_status: str
     created_at: datetime
+
+
+class EmploymentContractCreate(BaseModel):
+    employee_id: int
+    contract_reference: str | None = Field(default=None, max_length=60)
+    contract_type: str = Field(min_length=1, max_length=40)
+    start_date: date
+    end_date: date | None = None
+    weekly_hours: float | None = Field(default=None, gt=0, le=168)
+    contractual_base_salary: float | None = Field(default=None, ge=0)
+    status: str = Field(default="active", pattern="^(active|expired|terminated|suspended)$")
+    notes: str | None = None
+
+
+class EmploymentContractRead(ORMModel):
+    id: int
+    employee_id: int
+    contract_reference: str | None
+    contract_type: str
+    start_date: date
+    end_date: date | None
+    weekly_hours: float | None
+    contractual_base_salary: float | None
+    status: str
+    created_at: datetime
