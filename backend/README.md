@@ -41,6 +41,9 @@ API documentation: `http://127.0.0.1:8000/docs`.
 
 - `POST /api/v1/auth/token`: OAuth2 password flow; send form fields `username` and `password`.
 - `GET /api/v1/auth/me`: current account and effective permissions.
+- `GET /api/v1/hr/employees`: list employees in the caller's organization.
+- `POST /api/v1/hr/employees`: create an employee (requires `hr:write`).
+- `PATCH /api/v1/hr/employees/{id}`: update an employee (requires `hr:write`).
 - `POST /api/v1/admin/users`: create a user (requires `users:manage`).
 - `GET /api/v1/admin/roles`: list roles (requires `users:manage`).
 - `PUT /api/v1/admin/users/{id}/roles`: replace a user's role assignments (requires `users:manage`).
