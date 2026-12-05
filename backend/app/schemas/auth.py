@@ -5,7 +5,7 @@ class UserCreate(BaseModel):
     username: str = Field(min_length=3, max_length=80, pattern=r"^[A-Za-z0-9_.-]+$")
     password: str = Field(min_length=12, max_length=128)
     email: str | None = Field(default=None, max_length=254)
-    organization_id: int | None = None
+    organization_id: int
     is_active: bool = True
 
 
