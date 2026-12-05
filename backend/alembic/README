@@ -1,0 +1,16 @@
+PAYROLL-DZ database migrations
+
+Run from the backend directory:
+
+    alembic upgrade head
+
+Create a migration after changing SQLAlchemy models:
+
+    alembic revision --autogenerate -m "describe schema change"
+
+Review every generated migration before applying it. Never edit an already
+released migration; create a new revision instead.
+
+The initial 0001_hr_foundation revision is a baseline migration for the
+foundational HR tables. Subsequent revisions should use explicit Alembic
+operations generated from model changes.
