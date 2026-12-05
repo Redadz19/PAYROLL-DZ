@@ -1,7 +1,8 @@
 from datetime import date, datetime, timezone
+from decimal import Decimal
 
 from sqlalchemy import (
-    Boolean, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+    Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -146,8 +147,8 @@ class EmploymentContract(TimestampMixin, Base):
     contract_type: Mapped[str] = mapped_column(String(40), nullable=False)
     start_date: Mapped[date] = mapped_column(Date, nullable=False)
     end_date: Mapped[date | None] = mapped_column(Date)
-    weekly_hours: Mapped[float | None] = mapped_column()
-    contractual_base_salary: Mapped[float | None] = mapped_column()
+    weekly_hours: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
+    contractual_base_salary: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
     status: Mapped[str] = mapped_column(String(30), default="active", nullable=False)
     notes: Mapped[str | None] = mapped_column(Text)
 
