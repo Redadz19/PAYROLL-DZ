@@ -366,19 +366,18 @@ def create_employee_assignment(
 
     assignment = EmployeeAssignment(employee_id=employee_id, **payload.model_dump())
     db.add(assignment)
+
+    # Keep current directory fields in the same transaction when the assignment is already effective.
+    from datetime import date as date_type
+    if payload.effective_from <= date_type.today():
+        employee.department_id = payload.department_id
+        employee.position_id = payload.position_id
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
         raise HTTPException(status_code=409, detail="تعذر حفظ سجل التعيين بسبب تعارض في البيانات")
     db.refresh(assignment)
-
-    # Keep the employee's current directory fields aligned with the newest effective assignment.
-    from datetime import date as date_type
-    if assignment.effective_from <= date_type.today():
-        employee.department_id = assignment.department_id
-        employee.position_id = assignment.position_id
-        db.commit()
     return assignment
 
 
