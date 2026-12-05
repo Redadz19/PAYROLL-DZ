@@ -5,7 +5,8 @@ from sqlalchemy.orm import Session
 from app.api.hr_routes import router as hr_router
 from app.api.auth_routes import router as auth_router
 from app.api.auth_dependencies import require_permissions
-from app.db.models import Employee
+from app.db.models import Employee, User
+from app.api.auth_dependencies import require_hr_access
 from app.db.session import get_db
 
 api_router = APIRouter()
@@ -19,10 +20,11 @@ def health():
 
 
 @api_router.get("/dashboard/summary", tags=["dashboard"], dependencies=[Depends(require_permissions("hr:read"))])
-def dashboard_summary(db: Session = Depends(get_db)):
-    total = db.scalar(select(func.count(Employee.id))) or 0
+def dashboard_summary(db: Session = Depends(get_db), current_user: User = Depends(require_hr_access)):
+    employee_filter = [] if current_user.is_superuser else [Employee.organization_id == current_user.organization_id]
+    total = db.scalar(select(func.count(Employee.id)).where(*employee_filter)) or 0
     active = db.scalar(
-        select(func.count(Employee.id)).where(Employee.employment_status == "active")
+        select(func.count(Employee.id)).where(Employee.employment_status == "active", *employee_filter)
     ) or 0
     return {
         "employees_total": total,
