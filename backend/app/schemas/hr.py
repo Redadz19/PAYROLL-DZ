@@ -168,3 +168,23 @@ class PositionUpdate(BaseModel):
     title_ar: str | None = Field(default=None, min_length=1, max_length=160)
     title_fr: str | None = Field(default=None, max_length=160)
     is_active: bool | None = None
+
+
+
+class EmployeeAssignmentCreate(BaseModel):
+    department_id: int | None = None
+    position_id: int | None = None
+    effective_from: date
+    effective_to: date | None = None
+    reason: str | None = Field(default=None, max_length=250)
+
+
+class EmployeeAssignmentRead(ORMModel):
+    id: int
+    employee_id: int
+    department_id: int | None
+    position_id: int | None
+    effective_from: date
+    effective_to: date | None
+    reason: str | None
+    created_at: datetime
