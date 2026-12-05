@@ -1,0 +1,36 @@
+name: Backend validation
+
+on:
+  push:
+    branches:
+      - feature/hr-platform-foundation
+  pull_request:
+    branches:
+      - main
+      - feature/hr-platform-foundation
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Compile Python modules
+        run: python -m compileall -q app
+      - name: Verify database metadata and application import
+        env:
+          APP_ENV: development
+          DATABASE_URL: sqlite:///./ci_payroll_dz.db
+        run: |
+          python -c "from app.main import app; from app.db.session import Base, engine; from app.db import models; Base.metadata.create_all(bind=engine); expected={'organizations','departments','positions','employees','users','roles','permissions','user_roles','role_permissions','audit_logs','employment_contracts','employee_assignments'}; actual=set(Base.metadata.tables); missing=expected-actual; assert not missing, f'Missing tables: {missing}'; print(f'Application import OK; {len(actual)} tables registered.')"
