@@ -40,6 +40,7 @@ with SessionLocal() as db:
     db.flush()
     db.add(UserRole(user_id=reader.id, role_id=role.id))
     db.commit()
+    org_a_id = org_a.id
     org_b_id = org_b.id
 
 with TestClient(app) as client:
@@ -49,11 +50,28 @@ with TestClient(app) as client:
     admin_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
     assert client.get("/api/v1/auth/me", headers=admin_headers).status_code == 200
     assert client.get("/api/v1/hr/organizations", headers=admin_headers).status_code == 200
+    employee_a = client.post("/api/v1/hr/employees", headers=admin_headers, json={
+        "organization_id": org_a_id, "employee_code": "QA-001",
+        "first_name_ar": "اختبار", "last_name_ar": "أول"
+    })
+    assert employee_a.status_code == 201, employee_a.text
+    employee_b = client.post("/api/v1/hr/employees", headers=admin_headers, json={
+        "organization_id": org_b_id, "employee_code": "QB-001",
+        "first_name_ar": "اختبار", "last_name_ar": "ثان"
+    })
+    assert employee_b.status_code == 201, employee_b.text
+    employee_a_id = employee_a.json()["id"]
+    employee_b_id = employee_b.json()["id"]
+    changed = client.patch(f"/api/v1/hr/employees/{employee_a_id}", headers=admin_headers, json={"phone": "0550000000"})
+    assert changed.status_code == 200, changed.text
 
     reader_login = client.post("/api/v1/auth/token", data={"username": "testreader", "password": "Reader-Test-Password-2026!"})
     assert reader_login.status_code == 200, reader_login.text
     reader_headers = {"Authorization": f"Bearer {reader_login.json()['access_token']}"}
     assert client.get("/api/v1/hr/organizations", headers=reader_headers).status_code == 200
+    assert client.get(f"/api/v1/hr/employees?organization_id={org_a_id}", headers=reader_headers).status_code == 200
+    assert client.get(f"/api/v1/hr/employees/{employee_b_id}", headers=reader_headers).status_code == 403
+    assert client.patch(f"/api/v1/hr/employees/{employee_a_id}", headers=reader_headers, json={"phone": "0551111111"}).status_code == 403
     assert client.get(f"/api/v1/hr/departments?organization_id={org_b_id}", headers=reader_headers).status_code == 403
     assert client.post("/api/v1/hr/organizations", json={"legal_name": "Unauthorized Org"}, headers=reader_headers).status_code == 403
 
