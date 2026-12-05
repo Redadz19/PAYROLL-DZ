@@ -9,7 +9,8 @@ from app.api.auth_dependencies import require_hr_access, require_permissions
 from app.db.models import User
 from app.schemas.hr import (
     DepartmentCreate, DepartmentRead, EmployeeCreate, EmployeeRead, EmployeeUpdate, EmploymentContractCreate, EmploymentContractRead,
-    OrganizationCreate, OrganizationRead, OrganizationUpdate, DepartmentUpdate, PositionCreate, PositionRead, PositionUpdate,\n    EmployeeAssignmentCreate, EmployeeAssignmentRead,
+    OrganizationCreate, OrganizationRead, OrganizationUpdate, DepartmentUpdate, PositionCreate, PositionRead, PositionUpdate,
+    EmployeeAssignmentCreate, EmployeeAssignmentRead,
 )
 
 router = APIRouter(prefix="/hr", tags=["human-resources"], dependencies=[Depends(require_hr_access)])
