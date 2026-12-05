@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from sqlalchemy import (
     Boolean, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
@@ -73,8 +73,8 @@ class Employee(TimestampMixin, Base):
     last_name_ar: Mapped[str] = mapped_column(String(100), nullable=False)
     first_name_fr: Mapped[str | None] = mapped_column(String(100))
     last_name_fr: Mapped[str | None] = mapped_column(String(100))
-    date_of_birth: Mapped[Date | None] = mapped_column(Date)
-    hire_date: Mapped[Date | None] = mapped_column(Date)
+    date_of_birth: Mapped[date | None] = mapped_column(Date)
+    hire_date: Mapped[date | None] = mapped_column(Date)
     email: Mapped[str | None] = mapped_column(String(254))
     phone: Mapped[str | None] = mapped_column(String(40))
     employment_status: Mapped[str] = mapped_column(String(30), default="active", nullable=False)
