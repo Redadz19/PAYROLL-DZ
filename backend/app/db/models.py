@@ -135,3 +135,30 @@ class AuditLog(Base):
     entity_id: Mapped[str | None] = mapped_column(String(80))
     details: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class EmploymentContract(TimestampMixin, Base):
+    __tablename__ = "employment_contracts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), nullable=False, index=True)
+    contract_reference: Mapped[str | None] = mapped_column(String(60))
+    contract_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    start_date: Mapped[date] = mapped_column(Date, nullable=False)
+    end_date: Mapped[date | None] = mapped_column(Date)
+    weekly_hours: Mapped[float | None] = mapped_column()
+    contractual_base_salary: Mapped[float | None] = mapped_column()
+    status: Mapped[str] = mapped_column(String(30), default="active", nullable=False)
+    notes: Mapped[str | None] = mapped_column(Text)
+
+
+class EmployeeAssignment(TimestampMixin, Base):
+    __tablename__ = "employee_assignments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), nullable=False, index=True)
+    department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id"))
+    position_id: Mapped[int | None] = mapped_column(ForeignKey("positions.id"))
+    effective_from: Mapped[date] = mapped_column(Date, nullable=False)
+    effective_to: Mapped[date | None] = mapped_column(Date)
+    reason: Mapped[str | None] = mapped_column(String(250))
