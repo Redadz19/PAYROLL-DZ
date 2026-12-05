@@ -58,6 +58,7 @@ export default function Employees({ token, profile, apiRequest }) {
   }, [search, organizationId]);
 
   const activeCount = useMemo(() => employees.filter(e => e.employment_status === "active").length, [employees]);
+  const canWrite = profile.is_superuser || profile.permissions?.includes("hr:write");
 
   function startCreate() {
     setEditing(null);
@@ -112,7 +113,7 @@ export default function Employees({ token, profile, apiRequest }) {
   }
 
   return <div className="employees-page">
-    <div className="page-heading"><div><small>إدارة الموارد البشرية</small><h1>ملفات الموظفين</h1><p>إنشاء الملفات الإدارية ومراجعة البيانات الوظيفية.</p></div><button className="add" onClick={startCreate} disabled={!organizationId}><Plus/> إضافة موظف</button></div>
+    <div className="page-heading"><div><small>إدارة الموارد البشرية</small><h1>ملفات الموظفين</h1><p>إنشاء الملفات الإدارية ومراجعة البيانات الوظيفية.</p></div>{canWrite && <button className="add" onClick={startCreate} disabled={!organizationId}><Plus/> إضافة موظف</button>}</div>
     <div className="employee-metrics"><div><Users/><span><b>{employees.length}</b><small>الموظفون المعروضون</small></span></div><div><span className="metric-dot"/><span><b>{activeCount}</b><small>موظفون نشطون</small></span></div><div><span className="metric-dot muted"/><span><b>{employees.length-activeCount}</b><small>حالات أخرى</small></span></div></div>
     <div className="employee-toolbar">
       {profile.is_superuser && <select value={organizationId} onChange={e=>setOrganizationId(e.target.value)}><option value="">اختر المؤسسة</option>{organizations.map(o=><option value={o.id} key={o.id}>{o.legal_name}</option>)}</select>}
@@ -134,6 +135,6 @@ export default function Employees({ token, profile, apiRequest }) {
       <label>رقم الهاتف<input value={form.phone} onChange={e=>setForm({...form,phone:e.target.value})}/></label>
       <div className="employee-form-actions"><button type="button" className="cancel" onClick={()=>setShowForm(false)}>إلغاء</button><button type="submit" className="add" disabled={busy}>{busy?<LoaderCircle className="spin"/>:<Save/>}{editing?" حفظ التعديلات":" حفظ الموظف"}</button></div>
     </form></div>}
-    <div className="employee-table-wrap">{loading?<div className="table-empty"><LoaderCircle className="spin"/> جارٍ تحميل البيانات...</div>:!organizationId?<div className="table-empty">لا توجد مؤسسة مرتبطة بهذا الحساب.</div>:employees.length===0?<div className="table-empty"><Users/><b>لا توجد ملفات موظفين بعد</b><small>ابدأ بإضافة أول موظف إلى المؤسسة.</small></div>:<table className="employee-table"><thead><tr><th>رقم الموظف</th><th>الاسم واللقب</th><th>رقم التعريف الوطني</th><th>تاريخ التوظيف</th><th>الحالة</th><th>الإجراءات</th></tr></thead><tbody>{employees.map(e=><tr key={e.id}><td><b>{e.employee_code}</b></td><td><strong>{e.first_name_ar} {e.last_name_ar}</strong><small>{[e.first_name_fr,e.last_name_fr].filter(Boolean).join(" ")}</small></td><td>{e.national_id||"—"}</td><td>{e.hire_date||"—"}</td><td><span className={`status-pill ${e.employment_status}`}>{({active:"نشط",suspended:"موقوف",terminated:"منتهية الخدمة",retired:"متقاعد"})[e.employment_status]||e.employment_status}</span></td><td><div className="row-actions"><button title="تعديل" onClick={()=>startEdit(e)}><Pencil/></button>{e.employment_status==="active"&&<button title="إيقاف" onClick={()=>suspendEmployee(e)}><UserRoundX/></button>}</div></td></tr>)}</tbody></table>}</div>
+    <div className="employee-table-wrap">{loading?<div className="table-empty"><LoaderCircle className="spin"/> جارٍ تحميل البيانات...</div>:!organizationId?<div className="table-empty">لا توجد مؤسسة مرتبطة بهذا الحساب.</div>:employees.length===0?<div className="table-empty"><Users/><b>لا توجد ملفات موظفين بعد</b><small>ابدأ بإضافة أول موظف إلى المؤسسة.</small></div>:<table className="employee-table"><thead><tr><th>رقم الموظف</th><th>الاسم واللقب</th><th>رقم التعريف الوطني</th><th>تاريخ التوظيف</th><th>الحالة</th><th>الإجراءات</th></tr></thead><tbody>{employees.map(e=><tr key={e.id}><td><b>{e.employee_code}</b></td><td><strong>{e.first_name_ar} {e.last_name_ar}</strong><small>{[e.first_name_fr,e.last_name_fr].filter(Boolean).join(" ")}</small></td><td>{e.national_id||"—"}</td><td>{e.hire_date||"—"}</td><td><span className={`status-pill ${e.employment_status}`}>{({active:"نشط",suspended:"موقوف",terminated:"منتهية الخدمة",retired:"متقاعد"})[e.employment_status]||e.employment_status}</span></td><td><div className="row-actions">{canWrite && <button title="تعديل" onClick={()=>startEdit(e)}><Pencil/></button>}{canWrite && e.employment_status==="active"&&<button title="إيقاف" onClick={()=>suspendEmployee(e)}><UserRoundX/></button>}</div></td></tr>)}</tbody></table>}</div>
   </div>;
 }
