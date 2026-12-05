@@ -1,6 +1,9 @@
 """Integration smoke test for authentication, authorization and tenant isolation."""
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.core.security import hash_password
 from app.db import models  # noqa: F401
