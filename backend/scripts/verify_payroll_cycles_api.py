@@ -215,7 +215,7 @@ with TestClient(app) as client:
         db.flush()
         db.add(EmployeePayComponent(
             employee_id=employee_three.id, pay_component_id=base_component.id,
-            amount="30000.00", effective_from=date(2026, 9, 16), effective_to=None,
+            amount="30000.00", effective_from=date(2026, 9, 1), effective_to=None,
         ))
         proration_rules = PayrollRuleSetRecord(
             organization_id=org_id, code="CYCLE-PRORATION-TEST", version="1.0",
@@ -273,6 +273,14 @@ with TestClient(app) as client:
         json={
             "employee_id": employee_three_id, "work_date": "2026-09-21",
             "status": "present", "absence_days": "1",
+        },
+        headers=admin_headers,
+    ).status_code == 422
+    assert client.post(
+        "/api/v1/attendance/records",
+        json={
+            "employee_id": employee_three_id, "work_date": "2026-09-22",
+            "status": "absent", "absence_days": "0.5",
         },
         headers=admin_headers,
     ).status_code == 422
