@@ -1,4 +1,4 @@
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timezone, time
 from decimal import Decimal
 
 from sqlalchemy import (
@@ -371,7 +371,7 @@ class WorkSchedule(TimestampMixin, Base):
     organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), nullable=False, index=True)
     employee_id: Mapped[int | None] = mapped_column(ForeignKey("employees.id"), index=True)
     weekday: Mapped[int] = mapped_column(Integer, nullable=False)
-    start_time: Mapped[datetime.time] = mapped_column(Time, nullable=False)
+    start_time: Mapped[time] = mapped_column(Time, nullable=False)
     end_time: Mapped[datetime.time] = mapped_column(Time, nullable=False)
     break_minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     grace_period_minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
@@ -395,7 +395,7 @@ class AttendanceRecord(TimestampMixin, Base):
     employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), nullable=False, index=True)
     work_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     status: Mapped[str] = mapped_column(String(30), nullable=False)
-    check_in_time: Mapped[datetime.time | None] = mapped_column(Time)
+    check_in_time: Mapped[time | None] = mapped_column(Time)
     check_out_time: Mapped[datetime.time | None] = mapped_column(Time)
     late_minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     early_leave_minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
