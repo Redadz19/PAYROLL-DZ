@@ -12,7 +12,7 @@ from app.api.hr_alerts_routes import router as hr_alerts_router
 from app.api.leave_routes import router as leave_router
 from app.api.auth_routes import router as auth_router
 from app.api.auth_dependencies import require_permissions
-from app.db.models import Employee, User
+from app.db.models import Employee, LeaveRequest, User
 from app.api.auth_dependencies import require_hr_access
 from app.db.session import get_db
 
@@ -40,11 +40,13 @@ def dashboard_summary(db: Session = Depends(get_db), current_user: User = Depend
     active = db.scalar(
         select(func.count(Employee.id)).where(Employee.employment_status == "active", *employee_filter)
     ) or 0
+    leave_filter = [] if current_user.is_superuser else [LeaveRequest.organization_id == current_user.organization_id]
+    pending_leaves = db.scalar(select(func.count(LeaveRequest.id)).where(LeaveRequest.status == "pending", *leave_filter)) or 0
     return {
         "employees_total": total,
         "employees_active": active,
         "payroll_pending": 0,
-        "leave_requests_pending": 0,
+        "leave_requests_pending": pending_leaves,
         "payroll_month": None,
         "data_state": "populated" if total else "empty",
     }
