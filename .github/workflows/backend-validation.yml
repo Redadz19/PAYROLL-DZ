@@ -57,19 +57,25 @@ jobs:
           DATABASE_URL: sqlite:///./ci_payroll_cycles.db
           SECRET_KEY: ci-test-secret-key-with-at-least-32-characters
         run: python scripts/verify_payroll_cycles_api.py
+      - name: Verify work calendar exceptions and scheduled workdays
+        env:
+          APP_ENV: test
+          DATABASE_URL: sqlite:///./ci_work_calendar.db
+          SECRET_KEY: ci-test-secret-key-with-at-least-32-characters
+        run: python scripts/verify_work_calendar.py
       - name: Verify database metadata and application import
         env:
           APP_ENV: development
           DATABASE_URL: sqlite:///./ci_payroll_dz.db
         run: |
-          python -c "from app.main import app; from app.db.session import Base, engine; from app.db import models; Base.metadata.create_all(bind=engine); expected={'organizations','departments','positions','employees','users','roles','permissions','user_roles','role_permissions','audit_logs','employment_contracts','employee_assignments','attendance_records','payroll_rule_sets','pay_components','employee_pay_components','payroll_periods','payroll_runs','payslips','payslip_lines','attendance_records'}; actual=set(Base.metadata.tables); missing=expected-actual; assert not missing, f'Missing tables: {missing}'; print(f'Application import OK; {len(actual)} tables registered.')"
+          python -c "from app.main import app; from app.db.session import Base, engine; from app.db import models; Base.metadata.create_all(bind=engine); expected={'organizations','departments','positions','employees','users','roles','permissions','user_roles','role_permissions','audit_logs','employment_contracts','employee_assignments','attendance_records','payroll_rule_sets','pay_components','employee_pay_components','payroll_periods','payroll_runs','payslips','payslip_lines','attendance_records','work_calendar_exceptions'}; actual=set(Base.metadata.tables); missing=expected-actual; assert not missing, f'Missing tables: {missing}'; print(f'Application import OK; {len(actual)} tables registered.')"
       - name: Verify Alembic migration from an empty database
         env:
           APP_ENV: test
           DATABASE_URL: sqlite:///./ci_migration_payroll_dz.db
         run: |
           alembic upgrade head
-          python -c "from sqlalchemy import create_engine, inspect; engine=create_engine('sqlite:///./ci_migration_payroll_dz.db'); tables=set(inspect(engine).get_table_names()); expected={'organizations','departments','positions','employees','users','roles','permissions','user_roles','role_permissions','audit_logs','employment_contracts','employee_assignments','payroll_rule_sets','pay_components','employee_pay_components','payroll_periods','payroll_runs','payslips','payslip_lines','attendance_records','alembic_version'}; missing=expected-tables; assert not missing, f'Migration missing tables: {missing}'; print(f'Alembic upgrade OK; {len(tables)-1} application tables created.')"
+          python -c "from sqlalchemy import create_engine, inspect; engine=create_engine('sqlite:///./ci_migration_payroll_dz.db'); tables=set(inspect(engine).get_table_names()); expected={'organizations','departments','positions','employees','users','roles','permissions','user_roles','role_permissions','audit_logs','employment_contracts','employee_assignments','payroll_rule_sets','pay_components','employee_pay_components','payroll_periods','payroll_runs','payslips','payslip_lines','attendance_records','work_calendar_exceptions','alembic_version'}; missing=expected-tables; assert not missing, f'Migration missing tables: {missing}'; print(f'Alembic upgrade OK; {len(tables)-1} application tables created.')"
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
