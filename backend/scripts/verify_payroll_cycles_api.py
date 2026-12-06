@@ -506,6 +506,20 @@ with TestClient(app) as client:
         ).all()
         assert len(export_events) == 2
         assert all('"official_filing": false' in event.details for event in export_events)
+
+    export_history = client.get(
+        f"/api/v1/payroll/runs/{september_run_id}/declarations/exports",
+        headers=admin_headers,
+    )
+    assert export_history.status_code == 200, export_history.text
+    history_data = export_history.json()
+    assert history_data["count"] == 2
+    assert {item["format"] for item in history_data["exports"]} == {"csv", "xlsx"}
+    assert all(item["official_filing"] is False for item in history_data["exports"])
+    assert client.get(
+        f"/api/v1/payroll/runs/{september_run_id}/declarations/exports",
+        headers=reader_headers,
+    ).status_code == 403
     assert client.get(
         f"/api/v1/payroll/runs/{september_run_id}/declarations/social-security",
         headers=reader_headers,
