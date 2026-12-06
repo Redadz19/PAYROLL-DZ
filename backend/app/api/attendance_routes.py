@@ -1,5 +1,5 @@
 """Attendance records API with tenant isolation and audit history."""
-from datetime import date
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -8,10 +8,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.auth_dependencies import require_permissions
-from app.db.models import AttendanceRecord, AuditLog, Employee, User
+from app.db.models import AttendanceRecord, AuditLog, Employee, User, WorkSchedule
 from app.db.session import get_db
 from app.schemas.attendance import (
-    AttendanceRecordCreate, AttendanceRecordRead, AttendanceRecordUpdate,
+    AttendanceRecordCreate, AttendanceRecordRead, AttendanceRecordUpdate, PunchInRequest, PunchOutRequest,
 )
 
 router = APIRouter(prefix="/attendance", tags=["attendance"])
@@ -135,3 +135,94 @@ def delete_attendance_record(
     db.delete(record)
     db.commit()
     return None
+
+
+def _effective_schedule(db: Session, organization_id: int, employee_id: int, work_date: date):
+    common = (
+        WorkSchedule.organization_id == organization_id,
+        WorkSchedule.weekday == work_date.weekday(),
+        WorkSchedule.is_active.is_(True),
+        WorkSchedule.effective_from <= work_date,
+        (WorkSchedule.effective_to.is_(None) | (WorkSchedule.effective_to >= work_date)),
+    )
+    specific = db.scalar(select(WorkSchedule).where(*common, WorkSchedule.employee_id == employee_id)
+                          .order_by(WorkSchedule.effective_from.desc()).limit(1))
+    if specific is not None:
+        return specific
+    return db.scalar(select(WorkSchedule).where(*common, WorkSchedule.employee_id.is_(None))
+                     .order_by(WorkSchedule.effective_from.desc()).limit(1))
+
+
+@router.post("/punch-in", response_model=AttendanceRecordRead, status_code=status.HTTP_201_CREATED)
+def punch_in(
+    payload: PunchInRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("hr:write")),
+):
+    employee = db.get(Employee, payload.employee_id)
+    if employee is None:
+        raise HTTPException(status_code=404, detail="الموظف غير موجود")
+    _check_access(current_user, employee.organization_id)
+    record = db.scalar(select(AttendanceRecord).where(
+        AttendanceRecord.employee_id == employee.id,
+        AttendanceRecord.work_date == payload.work_date,
+    ))
+    if record is not None:
+        if record.check_in_time is not None:
+            raise HTTPException(status_code=409, detail="تم تسجيل الدخول لهذا الموظف في هذا اليوم")
+        if record.status in {"absent", "partial_absence", "sick_leave", "annual_leave", "other_leave", "rest_day", "holiday"}:
+            raise HTTPException(status_code=409, detail="لا يمكن تسجيل الدخول على سجل غياب أو عطلة قائم")
+        record.check_in_time = payload.check_in_time
+        record.status = "present"
+        record.entered_by_user_id = current_user.id
+    else:
+        record = AttendanceRecord(
+            organization_id=employee.organization_id, employee_id=employee.id,
+            work_date=payload.work_date, status="present",
+            check_in_time=payload.check_in_time, entered_by_user_id=current_user.id,
+        )
+        db.add(record)
+    schedule = _effective_schedule(db, employee.organization_id, employee.id, payload.work_date)
+    if schedule:
+        start = datetime.combine(payload.work_date, schedule.start_time)
+        actual = datetime.combine(payload.work_date, payload.check_in_time)
+        allowed = start + timedelta(minutes=schedule.grace_period_minutes)
+        record.late_minutes = max(0, int((actual - allowed).total_seconds() // 60))
+    _audit(db, current_user, record, "punch_in")
+    db.commit()
+    db.refresh(record)
+    return record
+
+
+@router.post("/records/{record_id}/punch-out", response_model=AttendanceRecordRead)
+def punch_out(
+    record_id: int,
+    payload: PunchOutRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("hr:write")),
+):
+    record = db.get(AttendanceRecord, record_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="سجل الحضور غير موجود")
+    _check_access(current_user, record.organization_id)
+    if record.check_in_time is None:
+        raise HTTPException(status_code=409, detail="لا يمكن تسجيل الخروج قبل تسجيل الدخول")
+    if record.check_out_time is not None:
+        raise HTTPException(status_code=409, detail="تم تسجيل الخروج مسبقاً لهذا اليوم")
+    if payload.check_out_time <= record.check_in_time:
+        raise HTTPException(status_code=422, detail="وقت الخروج يجب أن يكون بعد وقت الدخول")
+    record.check_out_time = payload.check_out_time
+    schedule = _effective_schedule(db, record.organization_id, record.employee_id, record.work_date)
+    start = datetime.combine(record.work_date, record.check_in_time)
+    finish = datetime.combine(record.work_date, payload.check_out_time)
+    gross_minutes = int((finish - start).total_seconds() // 60)
+    break_minutes = schedule.break_minutes if schedule else 0
+    record.worked_hours = Decimal(max(0, gross_minutes - break_minutes)) / Decimal("60")
+    if schedule:
+        scheduled_end = datetime.combine(record.work_date, schedule.end_time)
+        record.early_leave_minutes = max(0, int((scheduled_end - finish).total_seconds() // 60))
+        record.overtime_hours = Decimal(max(0, int((finish - scheduled_end).total_seconds() // 60))) / Decimal("60")
+    _audit(db, current_user, record, "punch_out")
+    db.commit()
+    db.refresh(record)
+    return record
