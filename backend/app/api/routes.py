@@ -8,6 +8,7 @@ from app.api.payroll_cycle_routes import router as payroll_cycle_router
 from app.api.attendance_routes import router as attendance_router
 from app.api.calendar_routes import router as calendar_router
 from app.api.employee_documents_routes import router as employee_documents_router
+from app.api.hr_alerts_routes import router as hr_alerts_router
 from app.api.auth_routes import router as auth_router
 from app.api.auth_dependencies import require_permissions
 from app.db.models import Employee, User
@@ -22,6 +23,7 @@ api_router.include_router(payroll_cycle_router)
 api_router.include_router(attendance_router)
 api_router.include_router(calendar_router)
 api_router.include_router(employee_documents_router)
+api_router.include_router(hr_alerts_router)
 
 
 @api_router.get("/health", tags=["system"])
