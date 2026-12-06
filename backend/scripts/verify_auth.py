@@ -1,6 +1,7 @@
 """Integration smoke test for authentication, authorization and tenant isolation."""
 from fastapi.testclient import TestClient
 from pathlib import Path
+from datetime import date, timedelta
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -91,9 +92,35 @@ with TestClient(app) as client:
     changed = client.patch(f"/api/v1/hr/employees/{employee_a_id}", headers=admin_headers, json={"phone": "0550000000"})
     assert changed.status_code == 200, changed.text
 
+    for employee_id, contract_ref, end_offset in (
+        (employee_a_id, "QA-CONTRACT", 10),
+        (employee_b_id, "QB-CONTRACT", 12),
+    ):
+        contract = client.post(
+            f"/api/v1/hr/employees/{employee_id}/contracts",
+            headers=admin_headers,
+            json={
+                "employee_id": employee_id,
+                "contract_reference": contract_ref,
+                "contract_type": "محدد المدة",
+                "start_date": date.today().isoformat(),
+                "end_date": (date.today() + timedelta(days=end_offset)).isoformat(),
+            },
+        )
+        assert contract.status_code == 201, contract.text
+
     reader_login = client.post("/api/v1/auth/token", data={"username": "testreader", "password": "Reader-Test-Password-2026!"})
     assert reader_login.status_code == 200, reader_login.text
     reader_headers = {"Authorization": f"Bearer {reader_login.json()['access_token']}"}
+    alerts = client.get("/api/v1/hr/alerts/expiring?days=30", headers=reader_headers)
+    assert alerts.status_code == 200, alerts.text
+    assert alerts.json()["total"] == 1, alerts.text
+    assert alerts.json()["items"][0]["organization_id"] == org_a_id, alerts.text
+    assert alerts.json()["items"][0]["category"] == "QA-CONTRACT", alerts.text
+    own_contracts = client.get(f"/api/v1/hr/employees/{employee_a_id}/contracts", headers=reader_headers)
+    assert own_contracts.status_code == 200 and len(own_contracts.json()) == 1, own_contracts.text
+    foreign_contracts = client.get(f"/api/v1/hr/employees/{employee_b_id}/contracts", headers=reader_headers)
+    assert foreign_contracts.status_code == 403, foreign_contracts.text
     assert client.get("/api/v1/hr/organizations", headers=reader_headers).status_code == 200
     assert client.get(f"/api/v1/hr/employees?organization_id={org_a_id}", headers=reader_headers).status_code == 200
     assert client.get(f"/api/v1/hr/employees/{employee_b_id}", headers=reader_headers).status_code == 403
