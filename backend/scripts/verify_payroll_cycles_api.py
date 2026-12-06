@@ -304,6 +304,16 @@ with TestClient(app) as client:
     )
     assert approved_leave.status_code == 200, approved_leave.text
     assert approved_leave.json()["status"] == "approved"
+    overlapping_attendance = client.post(
+        "/api/v1/attendance/records",
+        json={
+            "employee_id": employee_two_id, "work_date": "2026-09-10",
+            "status": "absent", "absence_days": "1", "is_paid_absence": False,
+            "worked_hours": "0", "overtime_hours": "0",
+        },
+        headers=admin_headers,
+    )
+    assert overlapping_attendance.status_code == 201, overlapping_attendance.text
 
     september = client.post(
         "/api/v1/payroll/periods",
