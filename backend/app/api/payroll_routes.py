@@ -1,5 +1,5 @@
 from datetime import date as date_type, datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import or_, select
@@ -491,7 +491,7 @@ def preview_employee_payroll(
         preview_items = []
         prorated_by_code = {}
         for assignment, component in assignments:
-            if component.organization_id != employee.organization_id or not component.is_active:
+            if component.organization_id != employee.organization_id:
                 raise ValueError("تعذر التحقق من عنصر أجر نشط تابع لمؤسسة الموظف")
             overlap_start = max(assignment.effective_from, period_start, employee.hire_date or period_start)
             overlap_end = min(assignment.effective_to or period_end, period_end)
@@ -499,7 +499,7 @@ def preview_employee_payroll(
                 overlap_start, overlap_end, period_start, period_end,
                 proration_method, rest_weekdays,
             )
-            amount = (assignment.amount * factor).quantize(Decimal("0.01"))
+            amount = (assignment.amount * factor).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             if amount == 0:
                 continue
             pay_items.append(PayItem(
@@ -542,7 +542,7 @@ def preview_employee_payroll(
                 divisor = Decimal(_scheduled_workdays(period_start, period_end, rest_weekdays))
             if divisor <= 0 or unpaid_absence_days > divisor:
                 raise ValueError("عدد أيام الغياب غير متوافق مع أساس الاقتطاع")
-            amount = (prorated_by_code[base_code] * unpaid_absence_days / divisor).quantize(Decimal("0.01"))
+            amount = (prorated_by_code[base_code] * unpaid_absence_days / divisor).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             if amount:
                 label = config.get("absence_deduction_component_name", "اقتطاع الغياب غير المدفوع")
                 pay_items.append(PayItem(
