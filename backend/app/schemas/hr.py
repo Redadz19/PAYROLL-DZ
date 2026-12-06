@@ -188,3 +188,20 @@ class EmployeeAssignmentRead(ORMModel):
     effective_to: date | None
     reason: str | None
     created_at: datetime
+
+
+class EmployeeDocumentRead(ORMModel):
+    id: int
+    organization_id: int
+    employee_id: int
+    document_type: str
+    title: str
+    original_filename: str
+    content_type: str
+    size_bytes: int
+    checksum_sha256: str
+    issue_date: date | None
+    expiry_date: date | None
+    notes: str | None
+    is_active: bool
+    created_at: datetime
