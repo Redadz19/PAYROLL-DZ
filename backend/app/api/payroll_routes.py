@@ -8,10 +8,13 @@ from sqlalchemy.orm import Session
 from app.api.auth_dependencies import get_current_active_user, require_permissions
 from app.db.models import AuditLog, Employee, EmployeePayComponent, Organization, PayComponent, PayrollRuleSetRecord, User
 from app.db.session import get_db
-from app.schemas.payroll import (\n    EmployeePayComponentCreate, EmployeePayComponentRead, PayComponentCreate,\n    PayComponentRead, PayrollRuleSetCreate, PayrollRuleSetRead, PayrollRuleValidation,\n)
+from app.schemas.payroll import (
+    EmployeePayComponentCreate, EmployeePayComponentRead, PayComponentCreate,
+    PayComponentRead, PayrollRuleSetCreate, PayrollRuleSetRead, PayrollRuleValidation,
+)
 from app.services.payroll_engine import PayrollRuleSet, TaxBracket
 
-router = APIRouter(prefix="/payroll/rules", tags=["payroll-rules"])
+router = APIRouter(prefix="/payroll", tags=["payroll"])
 
 
 def _build_engine_rules(config: dict, code: str, version: str, start, end):
@@ -52,7 +55,7 @@ def _build_engine_rules(config: dict, code: str, version: str, start, end):
     )
 
 
-@router.get("", response_model=list[PayrollRuleSetRead])
+@router.get("/rules", response_model=list[PayrollRuleSetRead])
 def list_payroll_rule_sets(
     organization_id: int | None = None,
     include_drafts: bool = False,
@@ -84,7 +87,7 @@ def list_payroll_rule_sets(
     return db.scalars(query.order_by(PayrollRuleSetRecord.effective_from.desc()).limit(500)).all()
 
 
-@router.post("", response_model=PayrollRuleSetRead, status_code=status.HTTP_201_CREATED)
+@router.post("/rules", response_model=PayrollRuleSetRead, status_code=status.HTTP_201_CREATED)
 def create_payroll_rule_set(
     payload: PayrollRuleSetCreate,
     db: Session = Depends(get_db),
@@ -120,7 +123,7 @@ def create_payroll_rule_set(
     return record
 
 
-@router.get("/{rule_set_id}", response_model=PayrollRuleSetRead)
+@router.get("/rules/{rule_set_id}", response_model=PayrollRuleSetRead)
 def get_payroll_rule_set(
     rule_set_id: int,
     db: Session = Depends(get_db),
@@ -136,7 +139,7 @@ def get_payroll_rule_set(
     return record
 
 
-@router.post("/{rule_set_id}/validate", response_model=PayrollRuleSetRead)
+@router.post("/rules/{rule_set_id}/validate", response_model=PayrollRuleSetRead)
 def validate_payroll_rule_set(
     rule_set_id: int,
     payload: PayrollRuleValidation,
