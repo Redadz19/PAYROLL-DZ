@@ -128,8 +128,44 @@ with TestClient(app) as client:
     assert holiday_punch.status_code == 201, holiday_punch.text
     assert holiday_punch.json()["late_minutes"] == 0
 
+
+    # Schedule lifecycle is tenant-scoped, validates merged time ranges, and retains history.
+    forbidden_update = client.patch(
+        f"/api/v1/work-schedules/{schedule_id}", headers=reader_headers,
+        json={"start_time": "07:30:00"},
+    )
+    assert forbidden_update.status_code == 403, forbidden_update.text
+    invalid_update = client.patch(
+        f"/api/v1/work-schedules/{schedule_id}", headers=admin_headers,
+        json={"end_time": "07:00:00"},
+    )
+    assert invalid_update.status_code == 422, invalid_update.text
+    updated = client.patch(
+        f"/api/v1/work-schedules/{schedule_id}", headers=admin_headers,
+        json={"start_time": "07:45:00", "grace_period_minutes": 15},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["start_time"].startswith("07:45")
+    deactivated = client.delete(
+        f"/api/v1/work-schedules/{schedule_id}", headers=admin_headers,
+    )
+    assert deactivated.status_code == 200 and deactivated.json()["is_active"] is False, deactivated.text
+    assert client.patch(
+        f"/api/v1/work-schedules/{schedule_id}", headers=admin_headers,
+        json={"start_time": "08:00:00"},
+    ).status_code == 409
+    visible_after_deactivation = client.get(
+        "/api/v1/work-schedules", headers=reader_headers, params={"organization_id": org_a_id},
+    )
+    assert visible_after_deactivation.status_code == 200 and visible_after_deactivation.json() == []
+    history = client.get(
+        "/api/v1/work-schedules", headers=reader_headers,
+        params={"organization_id": org_a_id, "include_inactive": "true"},
+    )
+    assert history.status_code == 200 and len(history.json()) == 1 and history.json()[0]["is_active"] is False
+
     visible = client.get("/api/v1/work-schedules", headers=reader_headers, params={"organization_id": org_a_id})
-    assert visible.status_code == 200 and len(visible.json()) == 1, visible.text
+    assert visible.status_code == 200 and len(visible.json()) == 0, visible.text
     forbidden = client.get("/api/v1/work-schedules", headers=reader_headers, params={"organization_id": org_b_id})
     assert forbidden.status_code == 403, forbidden.text
 
