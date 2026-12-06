@@ -18,6 +18,37 @@ from app.services.payroll_engine import PayrollInput, PayrollRuleSet, PayItem, T
 router = APIRouter(prefix="/payroll", tags=["payroll"])
 
 
+def _validate_cycle_config(config: dict) -> None:
+    proration_method = config.get("proration_method", "none")
+    if proration_method not in {"none", "calendar_days", "fixed_30", "scheduled_workdays"}:
+        raise ValueError("proration_method غير مدعوم")
+    rest_days = config.get("weekly_rest_days", [])
+    if not isinstance(rest_days, list) or any(
+        not isinstance(day, int) or isinstance(day, bool) or day < 0 or day > 6
+        for day in rest_days
+    ) or len(set(rest_days)) != len(rest_days):
+        raise ValueError("weekly_rest_days يجب أن تكون قائمة أيام أسبوع فريدة من 0 إلى 6")
+    if proration_method == "scheduled_workdays" and "weekly_rest_days" not in config:
+        raise ValueError("حدد weekly_rest_days قبل اعتماد التناسب بأيام العمل")
+
+    absence_code = config.get("absence_deduction_component_code")
+    absence_fields = {
+        "absence_deduction_component_name",
+        "absence_deduction_basis_component_code",
+        "absence_deduction_divisor",
+    }
+    if absence_code:
+        if not config.get("absence_deduction_basis_component_code"):
+            raise ValueError("حدد عنصر أساس اقتطاع الغياب")
+        divisor = config.get("absence_deduction_divisor", "calendar_days")
+        if divisor not in {"calendar_days", "fixed_30", "scheduled_workdays"}:
+            raise ValueError("absence_deduction_divisor غير مدعوم")
+        if divisor == "scheduled_workdays" and "weekly_rest_days" not in config:
+            raise ValueError("حدد weekly_rest_days لاحتساب اقتطاع الغياب بأيام العمل")
+    elif any(key in config for key in absence_fields):
+        raise ValueError("إعدادات اقتطاع الغياب تتطلب absence_deduction_component_code")
+
+
 def _build_engine_rules(config: dict, code: str, version: str, start, end):
     required = {
         "employee_social_rate", "employer_social_rate", "tax_brackets"
@@ -163,6 +194,7 @@ def validate_payroll_rule_set(
         raise HTTPException(status_code=400, detail="يجب أن يتضمن أحد المراجع تاريخ سريان لا يتجاوز بداية سريان القواعد")
 
     try:
+        _validate_cycle_config(record.calculation_config)
         _build_engine_rules(
             record.calculation_config, record.code, record.version,
             record.effective_from, record.effective_to,
