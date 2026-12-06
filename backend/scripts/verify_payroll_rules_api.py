@@ -112,6 +112,59 @@ with TestClient(app) as client:
     assert validated.json()["status"] == "validated"
     assert len(client.get("/api/v1/payroll/rules", headers=reader_headers).json()) == 1
 
+    # Clone a validated ruleset into a new draft with independent statutory switches.
+    cloned = client.post(
+        f"/api/v1/payroll/rules/{rule_id}/clone-modules",
+        headers=admin_headers,
+        json={
+            "version": "1.1",
+            "effective_from": "2026-01-01",
+            "effective_to": "2026-12-31",
+            "enable_social_security": False,
+            "enable_income_tax": True,
+        },
+    )
+    assert cloned.status_code == 201, cloned.text
+    assert cloned.json()["status"] == "draft"
+    assert cloned.json()["calculation_config"]["enable_social_security"] is False
+    assert cloned.json()["calculation_config"]["enable_income_tax"] is True
+
+    both_off_payload = {
+        **payload,
+        "code": "TEST-BOTH-OFF",
+        "calculation_config": {
+            "enable_social_security": False,
+            "enable_income_tax": False,
+        },
+    }
+    both_off_created = client.post("/api/v1/payroll/rules", json=both_off_payload, headers=admin_headers)
+    assert both_off_created.status_code == 201, both_off_created.text
+    both_off_id = both_off_created.json()["id"]
+    both_off_validated = client.post(
+        f"/api/v1/payroll/rules/{both_off_id}/validate",
+        json={"verification_note": "اختبار وحدات معطلة؛ لا يمثل قواعد قانونية أو إعداداً إنتاجياً."},
+        headers=admin_headers,
+    )
+    assert both_off_validated.status_code == 200, both_off_validated.text
+    assert both_off_validated.json()["calculation_config"]["enable_social_security"] is False
+    assert both_off_validated.json()["calculation_config"]["enable_income_tax"] is False
+
+    invalid_flag = client.post(
+        "/api/v1/payroll/rules",
+        headers=admin_headers,
+        json={**payload, "code": "TEST-BAD-FLAG",
+              "calculation_config": {**config, "enable_income_tax": "off"}},
+    )
+    assert invalid_flag.status_code == 201, invalid_flag.text
+    invalid_flag_id = invalid_flag.json()["id"]
+    invalid_validation = client.post(
+        f"/api/v1/payroll/rules/{invalid_flag_id}/validate",
+        headers=admin_headers,
+        json={"verification_note": "اختبار رفض قيمة منطقية غير صالحة في إعدادات الوحدات."},
+    )
+    assert invalid_validation.status_code == 422, invalid_validation.text
+
+
     overlap_payload = {**payload, "version": "2.0", "effective_from": "2026-06-01"}
     overlap_create = client.post("/api/v1/payroll/rules", json=overlap_payload, headers=admin_headers)
     assert overlap_create.status_code == 201, overlap_create.text
