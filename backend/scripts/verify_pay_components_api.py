@@ -1,0 +1,135 @@
+"""Integration checks for pay component definitions and employee assignments."""
+from datetime import date
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from fastapi.testclient import TestClient
+
+from app.core.security import hash_password
+from app.db import models  # noqa: F401
+from app.db.models import Employee, Organization, Permission, Role, RolePermission, User, UserRole
+from app.db.session import Base, SessionLocal, engine
+from app.main import app
+
+Base.metadata.drop_all(bind=engine)
+Base.metadata.create_all(bind=engine)
+
+with SessionLocal() as db:
+    org = Organization(legal_name="Pay Component API Test")
+    other_org = Organization(legal_name="Other Tenant Test")
+    db.add_all([org, other_org])
+    db.flush()
+    employee = Employee(
+        organization_id=org.id,
+        employee_code="TEST-001",
+        first_name_ar="موظف",
+        last_name_ar="اختبار",
+        employment_status="active",
+    )
+    db.add(employee)
+    read_permission = Permission(code="hr:read", description="Read HR and payroll")
+    write_permission = Permission(code="hr:write", description="Write HR and payroll")
+    role = Role(code="pay_component_test_role", name_ar="اختبار عناصر الأجر", is_system=True)
+    db.add_all([read_permission, write_permission, role])
+    db.flush()
+    db.add_all([
+        RolePermission(role_id=role.id, permission_id=read_permission.id),
+        RolePermission(role_id=role.id, permission_id=write_permission.id),
+    ])
+    admin = User(
+        username="component_admin",
+        password_hash=hash_password("Component-Admin-Test-Password!"),
+        is_superuser=True,
+        is_active=True,
+    )
+    reader = User(
+        username="component_reader",
+        password_hash=hash_password("Component-Reader-Test-Password!"),
+        organization_id=org.id,
+        is_active=True,
+    )
+    db.add_all([admin, reader])
+    db.flush()
+    db.add(UserRole(user_id=reader.id, role_id=role.id))
+    org_id, other_org_id, employee_id = org.id, other_org.id, employee.id
+    db.commit()
+
+with TestClient(app) as client:
+    def token(username, password):
+        response = client.post(
+            "/api/v1/auth/token",
+            data={"username": username, "password": password},
+        )
+        assert response.status_code == 200, response.text
+        return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+    admin_headers = token("component_admin", "Component-Admin-Test-Password!")
+    reader_headers = token("component_reader", "Component-Reader-Test-Password!")
+
+    payload = {
+        "organization_id": org_id,
+        "code": "BASE",
+        "name_ar": "الأجر الأساسي",
+        "name_fr": "Salaire de base",
+        "kind": "earning",
+        "taxable_for_irg": True,
+        "subject_to_social_security": True,
+    }
+    created = client.post("/api/v1/payroll/components", json=payload, headers=admin_headers)
+    assert created.status_code == 201, created.text
+    component_id = created.json()["id"]
+
+    assert client.get(
+        f"/api/v1/payroll/components?organization_id={other_org_id}",
+        headers=reader_headers,
+    ).status_code == 403
+    assert len(client.get(
+        f"/api/v1/payroll/components?organization_id={org_id}",
+        headers=reader_headers,
+    ).json()) == 1
+
+    invalid = {**payload, "code": "BAD", "kind": "employee_deduction", "taxable_for_irg": True}
+    assert client.post(
+        "/api/v1/payroll/components", json=invalid, headers=admin_headers
+    ).status_code == 422
+
+    assignment_payload = {
+        "pay_component_id": component_id,
+        "amount": "42000.00",
+        "effective_from": "2026-01-01",
+        "effective_to": "2026-12-31",
+        "notes": "قيمة اختبارية فقط",
+    }
+    assigned = client.post(
+        f"/api/v1/payroll/employees/{employee_id}/components",
+        json=assignment_payload,
+        headers=admin_headers,
+    )
+    assert assigned.status_code == 201, assigned.text
+
+    overlap = {
+        **assignment_payload,
+        "effective_from": "2026-06-01",
+        "effective_to": "2027-03-31",
+    }
+    assert client.post(
+        f"/api/v1/payroll/employees/{employee_id}/components",
+        json=overlap,
+        headers=admin_headers,
+    ).status_code == 409
+
+    active = client.get(
+        f"/api/v1/payroll/employees/{employee_id}/components?on_date=2026-07-01",
+        headers=reader_headers,
+    )
+    assert active.status_code == 200, active.text
+    assert len(active.json()) == 1
+    expired = client.get(
+        f"/api/v1/payroll/employees/{employee_id}/components?on_date=2027-01-01",
+        headers=reader_headers,
+    )
+    assert expired.status_code == 200 and expired.json() == []
+
+print("Pay component catalog, tenant isolation, effective dating and overlap checks passed.")
