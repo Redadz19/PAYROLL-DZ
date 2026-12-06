@@ -26,7 +26,14 @@ export default function Attendance({ token, profile, apiRequest }) {
   const [notice,setNotice]=useState("");
   const canWrite=profile.is_superuser||profile.permissions?.includes("hr:write");
 
-  async function loadLeaves(org=organizationId) {\n    if(!org){setLeaveRequests([]);return;}\n    const params=new URLSearchParams({organization_id:org,date_from:dateFrom,date_to:dateTo});\n    const rows=await apiRequest(`/leave-requests?${params.toString()}`,token);\n    setLeaveRequests(rows);\n  }\n\n  async function loadRows(org=organizationId) {
+  async function loadLeaves(org=organizationId) {
+    if(!org){setLeaveRequests([]);return;}
+    const params=new URLSearchParams({organization_id:org,date_from:dateFrom,date_to:dateTo});
+    const rows=await apiRequest(`/leave-requests?${params.toString()}`,token);
+    setLeaveRequests(rows);
+  }
+
+  async function loadRows(org=organizationId) {
     if(!org){setRecords([]);return;}
     const params=new URLSearchParams({organization_id:org,date_from:dateFrom,date_to:dateTo});
     const rows=await apiRequest(`/attendance/records?${params.toString()}`,token);
@@ -65,7 +72,29 @@ export default function Attendance({ token, profile, apiRequest }) {
       .catch(e=>setError(e.message));
   },[organizationId,dateFrom,dateTo]);
 
-  useEffect(()=>{\n    if(!organizationId)return;\n    loadLeaves().catch(e=>setError(e.message));\n  },[organizationId,dateFrom,dateTo]);\n\n  async function submitLeave(event){\n    event.preventDefault();setBusy(true);setError("");setNotice("");\n    try{\n      await apiRequest("/leave-requests",token,{method:"POST",body:JSON.stringify({...leaveForm,employee_id:Number(leaveForm.employee_id),requested_days:Number(leaveForm.requested_days)})});\n      setNotice("تم تسجيل طلب الرخصة وإحالته للمراجعة.");\n      await loadLeaves();\n    }catch(e){setError(e.message);}\n    finally{setBusy(false);}\n  }\n\n  async function decideLeave(id,decision){\n    setBusy(true);setError("");\n    try{await apiRequest(`/leave-requests/${id}/${decision}`,token,{method:"POST",body:JSON.stringify({decision_note:""})});await loadLeaves();setNotice(decision==="approve"?"تم اعتماد الرخصة.":"تم رفض طلب الرخصة.");}\n    catch(e){setError(e.message);}\n    finally{setBusy(false);}\n  }\n\n  function change(key,value){
+  useEffect(()=>{
+    if(!organizationId)return;
+    loadLeaves().catch(e=>setError(e.message));
+  },[organizationId,dateFrom,dateTo]);
+
+  async function submitLeave(event){
+    event.preventDefault();setBusy(true);setError("");setNotice("");
+    try{
+      await apiRequest("/leave-requests",token,{method:"POST",body:JSON.stringify({...leaveForm,employee_id:Number(leaveForm.employee_id),requested_days:Number(leaveForm.requested_days)})});
+      setNotice("تم تسجيل طلب الرخصة وإحالته للمراجعة.");
+      await loadLeaves();
+    }catch(e){setError(e.message);}
+    finally{setBusy(false);}
+  }
+
+  async function decideLeave(id,decision){
+    setBusy(true);setError("");
+    try{await apiRequest(`/leave-requests/${id}/${decision}`,token,{method:"POST",body:JSON.stringify({decision_note:""})});await loadLeaves();setNotice(decision==="approve"?"تم اعتماد الرخصة.":"تم رفض طلب الرخصة.");}
+    catch(e){setError(e.message);}
+    finally{setBusy(false);}
+  }
+
+  function change(key,value){
     setForm(old=>{
       const next={...old,[key]:value};
       if(key==="status"){
