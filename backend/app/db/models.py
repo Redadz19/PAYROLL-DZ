@@ -2,7 +2,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 
 from sqlalchemy import (
-    Boolean, Date, DateTime, ForeignKey, Integer, JSON, Numeric, String, Text, UniqueConstraint
+    Boolean, CheckConstraint, Date, DateTime, ForeignKey, Integer, JSON, Numeric, String, Text, UniqueConstraint
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -305,3 +305,27 @@ class PayslipLine(Base):
     amount_snapshot: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
     taxable_for_irg_snapshot: Mapped[bool] = mapped_column(Boolean, nullable=False)
     subject_to_social_security_snapshot: Mapped[bool] = mapped_column(Boolean, nullable=False)
+
+
+
+class AttendanceRecord(TimestampMixin, Base):
+    """Daily attendance facts; payroll deduction is controlled separately by the approved rules."""
+    __tablename__ = "attendance_records"
+    __table_args__ = (
+        UniqueConstraint("employee_id", "work_date", name="uq_attendance_employee_work_date"),
+        CheckConstraint("absence_days IN (0, 0.5, 1)", name="ck_attendance_absence_days"),
+        CheckConstraint("worked_hours >= 0", name="ck_attendance_worked_hours_nonnegative"),
+        CheckConstraint("overtime_hours >= 0", name="ck_attendance_overtime_hours_nonnegative"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), nullable=False, index=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), nullable=False, index=True)
+    work_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(30), nullable=False)
+    worked_hours: Mapped[Decimal] = mapped_column(Numeric(6, 2), default=Decimal("0"), nullable=False)
+    overtime_hours: Mapped[Decimal] = mapped_column(Numeric(6, 2), default=Decimal("0"), nullable=False)
+    absence_days: Mapped[Decimal] = mapped_column(Numeric(3, 1), default=Decimal("0"), nullable=False)
+    is_paid_absence: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    notes: Mapped[str | None] = mapped_column(String(500))
+    entered_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
