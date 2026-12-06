@@ -235,7 +235,7 @@ with TestClient(app) as client:
         )
         db.add(proration_rules)
         db.flush()
-        employee_three_id, proration_rule_id = employee_three.id, proration_rules.id
+        employee_two_id, employee_three_id, proration_rule_id = employee_two.id, employee_three.id, proration_rules.id
         db.commit()
 
     attendance = client.post(
@@ -285,6 +285,26 @@ with TestClient(app) as client:
         headers=admin_headers,
     ).status_code == 422
 
+    unpaid_leave = client.post(
+        "/api/v1/leave-requests",
+        json={
+            "employee_id": employee_two_id, "leave_type": "unpaid",
+            "start_date": "2026-09-10", "end_date": "2026-09-10",
+            "requested_days": "1", "is_paid": False,
+            "reason": "اختبار ربط الرخصة غير المدفوعة بالأجر",
+        },
+        headers=admin_headers,
+    )
+    assert unpaid_leave.status_code == 201, unpaid_leave.text
+    leave_id = unpaid_leave.json()["id"]
+    approved_leave = client.post(
+        f"/api/v1/leave-requests/{leave_id}/approve",
+        json={"decision_note": "اعتماد لاختبار التكامل"},
+        headers=admin_headers,
+    )
+    assert approved_leave.status_code == 200, approved_leave.text
+    assert approved_leave.json()["status"] == "approved"
+
     september = client.post(
         "/api/v1/payroll/periods",
         json={"organization_id": org_id, "year": 2026, "month": 9},
@@ -318,6 +338,13 @@ with TestClient(app) as client:
     september_slips = client.get(
         f"/api/v1/payroll/runs/{september_run_id}/payslips", headers=admin_headers
     ).json()
+    slip_two = next(item for item in september_slips if item["employee_id"] == employee_two_id)
+    assert slip_two["totals_snapshot"]["gross_earnings"] == "30000.00"
+    assert slip_two["totals_snapshot"]["other_employee_deductions"] == "1000.00"
+    assert any(
+        item.get("record_type") == "approved_leave" and item["leave_request_id"] == leave_id
+        for item in slip_two["attendance_snapshot"]
+    )
     slip_three = next(item for item in september_slips if item["employee_id"] == employee_three_id)
     assert slip_three["totals_snapshot"]["gross_earnings"] == "15000.00"
     assert slip_three["totals_snapshot"]["other_employee_deductions"] == "500.00"
