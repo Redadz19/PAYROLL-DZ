@@ -2,7 +2,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 
 from sqlalchemy import (
-    Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
+    Boolean, Date, DateTime, ForeignKey, Integer, JSON, Numeric, String, Text, UniqueConstraint
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -163,3 +163,29 @@ class EmployeeAssignment(TimestampMixin, Base):
     effective_from: Mapped[date] = mapped_column(Date, nullable=False)
     effective_to: Mapped[date | None] = mapped_column(Date)
     reason: Mapped[str | None] = mapped_column(String(250))
+
+
+
+class PayrollRuleSetRecord(TimestampMixin, Base):
+    """Versioned, source-traceable payroll rules; draft values are never used for payroll."""
+
+    __tablename__ = "payroll_rule_sets"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "code", "version", name="uq_payroll_rules_org_code_version"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id"), index=True)
+    code: Mapped[str] = mapped_column(String(60), nullable=False, index=True)
+    version: Mapped[str] = mapped_column(String(40), nullable=False)
+    name_ar: Mapped[str] = mapped_column(String(180), nullable=False)
+    effective_from: Mapped[date] = mapped_column(Date, nullable=False)
+    effective_to: Mapped[date | None] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(20), default="draft", nullable=False, index=True)
+    currency: Mapped[str] = mapped_column(String(3), default="DZD", nullable=False)
+    calculation_config: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    legal_sources: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    verification_note: Mapped[str | None] = mapped_column(Text)
+    created_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    validated_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    validated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
