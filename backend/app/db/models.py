@@ -396,7 +396,7 @@ class AttendanceRecord(TimestampMixin, Base):
     work_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     status: Mapped[str] = mapped_column(String(30), nullable=False)
     check_in_time: Mapped[time | None] = mapped_column(Time)
-    check_out_time: Mapped[datetime.time | None] = mapped_column(Time)
+    check_out_time: Mapped[time | None] = mapped_column(Time)
     late_minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     early_leave_minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     worked_hours: Mapped[Decimal] = mapped_column(Numeric(6, 2), default=Decimal("0"), nullable=False)
