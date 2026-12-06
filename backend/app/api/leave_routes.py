@@ -46,7 +46,7 @@ def create_leave_request(
         raise HTTPException(status_code=409, detail="توجد رخصة معلقة أو معتمدة تتداخل مع هذه الفترة")
     record = LeaveRequest(
         organization_id=employee.organization_id, employee_id=employee.id,
-        **payload.model_dump(), requested_by_user_id=current_user.id,
+        **payload.model_dump(exclude={"employee_id"}), requested_by_user_id=current_user.id,
     )
     db.add(record)
     db.flush()
