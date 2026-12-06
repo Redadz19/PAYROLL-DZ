@@ -493,7 +493,7 @@ def preview_employee_payroll(
         for assignment, component in assignments:
             if component.organization_id != employee.organization_id or not component.is_active:
                 raise ValueError("تعذر التحقق من عنصر أجر نشط تابع لمؤسسة الموظف")
-            overlap_start = max(assignment.effective_from, period_start)
+            overlap_start = max(assignment.effective_from, period_start, employee.hire_date or period_start)
             overlap_end = min(assignment.effective_to or period_end, period_end)
             factor = _proration_factor(
                 overlap_start, overlap_end, period_start, period_end,
