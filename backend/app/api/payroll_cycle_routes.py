@@ -284,7 +284,7 @@ def calculate_payroll_run(
             line_rows = []
             prorated_by_code = {}
             for assignment, component in assigned:
-                overlap_start = max(assignment.effective_from, period.period_start)
+                overlap_start = max(assignment.effective_from, period.period_start, employee.hire_date or period.period_start)
                 overlap_end = min(assignment.effective_to or period.period_end, period.period_end)
                 factor = _proration_factor(
                     overlap_start, overlap_end, period.period_start, period.period_end,
