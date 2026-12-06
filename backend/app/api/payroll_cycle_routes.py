@@ -317,6 +317,8 @@ def calculate_payroll_run(
                 raise ValueError("توجد أيام غياب غير مدفوعة لكن مجموعة القواعد لا تحدد عنصر اقتطاع الغياب")
             if unpaid_absence_days and absence_code:
                 base_code = config.get("absence_deduction_basis_component_code")
+                if absence_code in prorated_by_code:
+                    raise ValueError("رمز عنصر اقتطاع الغياب يتعارض مع عنصر أجر مسند")
                 if not base_code or base_code not in prorated_by_code:
                     raise ValueError(
                         f"لا يوجد عنصر أساس صالح لاقتطاع الغياب للموظف {employee.employee_code}"
