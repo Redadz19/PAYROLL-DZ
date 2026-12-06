@@ -3,6 +3,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.hr_routes import router as hr_router
+from app.api.payroll_routes import router as payroll_router
 from app.api.auth_routes import router as auth_router
 from app.api.auth_dependencies import require_permissions
 from app.db.models import Employee, User
@@ -12,6 +13,7 @@ from app.db.session import get_db
 api_router = APIRouter()
 api_router.include_router(auth_router)
 api_router.include_router(hr_router)
+api_router.include_router(payroll_router)
 
 
 @api_router.get("/health", tags=["system"])
