@@ -203,12 +203,14 @@ def create_employment_contract(
     employee_id: int,
     payload: EmploymentContractCreate,
     db: Session = Depends(get_db),
+    current_user: User = Depends(require_hr_access),
 ):
     if payload.employee_id != employee_id:
         raise HTTPException(status_code=400, detail="معرّف الموظف في المسار والطلب غير متطابق")
     employee = db.get(Employee, employee_id)
     if employee is None:
         raise HTTPException(status_code=404, detail="الموظف غير موجود")
+    _ensure_tenant_access(current_user, employee.organization_id)
     if payload.end_date is not None and payload.end_date < payload.start_date:
         raise HTTPException(status_code=400, detail="تاريخ نهاية العقد يسبق تاريخ بدايته")
     contract = EmploymentContract(**payload.model_dump())
@@ -219,10 +221,11 @@ def create_employment_contract(
 
 
 @router.get("/employees/{employee_id}/contracts", response_model=list[EmploymentContractRead])
-def list_employment_contracts(employee_id: int, db: Session = Depends(get_db)):
+def list_employment_contracts(employee_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_hr_access)):
     employee = db.get(Employee, employee_id)
     if employee is None:
         raise HTTPException(status_code=404, detail="الموظف غير موجود")
+    _ensure_tenant_access(current_user, employee.organization_id)
     return db.scalars(
         select(EmploymentContract)
         .where(EmploymentContract.employee_id == employee_id)
