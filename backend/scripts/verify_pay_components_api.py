@@ -132,4 +132,68 @@ with TestClient(app) as client:
     )
     assert expired.status_code == 200 and expired.json() == []
 
-print("Pay component catalog, tenant isolation, effective dating and overlap checks passed.")
+    rule_payload = {
+        "code": "PREVIEW-TEST-ONLY",
+        "version": "1.0",
+        "name_ar": "قواعد اصطناعية لا تستخدم فعلياً",
+        "effective_from": "2026-01-01",
+        "effective_to": "2026-12-31",
+        "calculation_config": {
+            "employee_social_rate": "9",
+            "employer_social_rate": "25",
+            "social_security_ceiling": "30000",
+            "tax_brackets": [
+                {"lower": "0", "upper": "10000", "rate_percent": "0"},
+                {"lower": "10000", "upper": None, "rate_percent": "10"},
+            ],
+        },
+        "legal_sources": [{
+            "title": "مرجع اصطناعي للاختبار",
+            "issuing_authority": "جهة اختبارية",
+            "legal_reference": "TEST ONLY",
+            "publication_date": "2025-12-01",
+            "effective_date": "2026-01-01",
+        }],
+    }
+    draft = client.post("/api/v1/payroll/rules", json=rule_payload, headers=admin_headers)
+    assert draft.status_code == 201, draft.text
+    rule_id = draft.json()["id"]
+    validated = client.post(
+        f"/api/v1/payroll/rules/{rule_id}/validate",
+        json={"verification_note": "اعتماد اصطناعي للاختبار الآلي فقط، ولا يمثل اعتماداً قانونياً."},
+        headers=admin_headers,
+    )
+    assert validated.status_code == 200, validated.text
+
+    preview = client.get(
+        f"/api/v1/payroll/employees/{employee_id}/preview",
+        params={
+            "rule_set_id": rule_id,
+            "period_start": "2026-07-01",
+            "period_end": "2026-07-31",
+        },
+        headers=reader_headers,
+    )
+    assert preview.status_code == 200, preview.text
+    preview_data = preview.json()
+    assert preview_data["gross_earnings"] == "42000.00"
+    assert preview_data["social_security_base"] == "30000.00"
+    assert preview_data["employee_social_contribution"] == "2700.00"
+    assert preview_data["employer_social_contribution"] == "7500.00"
+    assert preview_data["net_payable"] == "36370.00"
+    assert preview_data["rules_version"] == "1.0"
+
+    partial_assignment = {
+        "pay_component_id": component_id,
+        "amount": "5000.00",
+        "effective_from": "2026-08-01",
+        "effective_to": "2026-08-15",
+    }
+    # The overlapping assignment is correctly rejected before it can alter the preview.
+    assert client.post(
+        f"/api/v1/payroll/employees/{employee_id}/components",
+        json=partial_assignment,
+        headers=admin_headers,
+    ).status_code == 409
+
+print("Pay component catalog, tenant isolation, effective dating and payroll preview checks passed.")
