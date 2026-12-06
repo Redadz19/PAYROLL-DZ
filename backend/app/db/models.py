@@ -229,3 +229,79 @@ class EmployeePayComponent(TimestampMixin, Base):
     effective_from: Mapped[date] = mapped_column(Date, nullable=False)
     effective_to: Mapped[date | None] = mapped_column(Date)
     notes: Mapped[str | None] = mapped_column(String(500))
+
+
+class PayrollPeriod(TimestampMixin, Base):
+    """One organization-scoped monthly payroll period."""
+    __tablename__ = "payroll_periods"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "year", "month", name="uq_payroll_period_org_year_month"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), nullable=False, index=True)
+    year: Mapped[int] = mapped_column(Integer, nullable=False)
+    month: Mapped[int] = mapped_column(Integer, nullable=False)
+    period_start: Mapped[date] = mapped_column(Date, nullable=False)
+    period_end: Mapped[date] = mapped_column(Date, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="open", nullable=False, index=True)
+    created_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    closed_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class PayrollRun(TimestampMixin, Base):
+    """Immutable calculation lineage and rule configuration snapshot for a payroll run."""
+    __tablename__ = "payroll_runs"
+    __table_args__ = (
+        UniqueConstraint("period_id", "sequence", name="uq_payroll_run_period_sequence"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    period_id: Mapped[int] = mapped_column(ForeignKey("payroll_periods.id"), nullable=False, index=True)
+    rule_set_id: Mapped[int] = mapped_column(ForeignKey("payroll_rule_sets.id"), nullable=False)
+    sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="draft", nullable=False, index=True)
+    rule_snapshot: Mapped[dict] = mapped_column(JSON, nullable=False)
+    totals_snapshot: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    created_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    calculated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    approved_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    closed_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Payslip(TimestampMixin, Base):
+    """Employee payslip snapshot; historical values do not follow later HR edits."""
+    __tablename__ = "payslips"
+    __table_args__ = (
+        UniqueConstraint("payroll_run_id", "employee_id", name="uq_payslip_run_employee"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    payroll_run_id: Mapped[int] = mapped_column(ForeignKey("payroll_runs.id", ondelete="CASCADE"), nullable=False, index=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), nullable=False, index=True)
+    employee_code_snapshot: Mapped[str] = mapped_column(String(40), nullable=False)
+    employee_name_snapshot: Mapped[str] = mapped_column(String(220), nullable=False)
+    period_start: Mapped[date] = mapped_column(Date, nullable=False)
+    period_end: Mapped[date] = mapped_column(Date, nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    rules_code_snapshot: Mapped[str] = mapped_column(String(60), nullable=False)
+    rules_version_snapshot: Mapped[str] = mapped_column(String(40), nullable=False)
+    calculation_snapshot: Mapped[dict] = mapped_column(JSON, nullable=False)
+    totals_snapshot: Mapped[dict] = mapped_column(JSON, nullable=False)
+
+
+class PayslipLine(Base):
+    """Frozen line item copied from the employee's effective pay-component assignment."""
+    __tablename__ = "payslip_lines"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    payslip_id: Mapped[int] = mapped_column(ForeignKey("payslips.id", ondelete="CASCADE"), nullable=False, index=True)
+    component_code_snapshot: Mapped[str] = mapped_column(String(50), nullable=False)
+    component_name_snapshot: Mapped[str] = mapped_column(String(180), nullable=False)
+    kind_snapshot: Mapped[str] = mapped_column(String(30), nullable=False)
+    amount_snapshot: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    taxable_for_irg_snapshot: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    subject_to_social_security_snapshot: Mapped[bool] = mapped_column(Boolean, nullable=False)
