@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.auth_dependencies import require_permissions
-from app.db.models import AttendanceRecord, AuditLog, Employee, User, WorkSchedule
+from app.db.models import AttendanceRecord, AuditLog, Employee, User, WorkCalendarException, WorkSchedule
 from app.db.session import get_db
 from app.schemas.attendance import (
     AttendanceRecordCreate, AttendanceRecordRead, AttendanceRecordUpdate, PunchInRequest, PunchOutRequest,
@@ -38,7 +38,7 @@ def _audit(db: Session, user: User, record: AttendanceRecord, action: str) -> No
         user_id=user.id, organization_id=record.organization_id,
         action=action, entity_type="attendance_record",
         entity_id=str(record.id),
-        details=f"{record.work_date.isoformat()} | {record.status} | absence_days={record.absence_days}",
+        details=f"{record.work_date.isoformat()} | {record.status} | in={record.check_in_time} | out={record.check_out_time} | late={record.late_minutes} | early={record.early_leave_minutes} | absence_days={record.absence_days}",
     ))
 
 
@@ -138,6 +138,17 @@ def delete_attendance_record(
 
 
 def _effective_schedule(db: Session, organization_id: int, employee_id: int, work_date: date):
+    organization_exception = db.scalar(select(WorkCalendarException).where(
+        WorkCalendarException.organization_id == organization_id,
+        WorkCalendarException.exception_date == work_date,
+    ))
+    national_exception = db.scalar(select(WorkCalendarException).where(
+        WorkCalendarException.organization_id.is_(None),
+        WorkCalendarException.exception_date == work_date,
+    ))
+    effective_exception = organization_exception or national_exception
+    if effective_exception is not None and effective_exception.day_type == "holiday":
+        return None
     common = (
         WorkSchedule.organization_id == organization_id,
         WorkSchedule.weekday == work_date.weekday(),
