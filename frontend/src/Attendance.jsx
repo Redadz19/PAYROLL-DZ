@@ -15,6 +15,8 @@ export default function Attendance({ token, profile, apiRequest }) {
   const [organizationId,setOrganizationId]=useState(profile.organization_id?String(profile.organization_id):"");
   const [employees,setEmployees]=useState([]);
   const [records,setRecords]=useState([]);
+  const [leaveRequests,setLeaveRequests]=useState([]);
+  const [leaveForm,setLeaveForm]=useState({employee_id:"",leave_type:"annual",start_date:today.toISOString().slice(0,10),end_date:today.toISOString().slice(0,10),requested_days:"1",is_paid:true,reason:""});
   const [dateFrom,setDateFrom]=useState(monthStart);
   const [dateTo,setDateTo]=useState(monthEnd);
   const [form,setForm]=useState({employee_id:"",work_date:today.toISOString().slice(0,10),status:"present",worked_hours:"8",overtime_hours:"0",absence_days:"0",is_paid_absence:true,notes:""});
@@ -24,7 +26,7 @@ export default function Attendance({ token, profile, apiRequest }) {
   const [notice,setNotice]=useState("");
   const canWrite=profile.is_superuser||profile.permissions?.includes("hr:write");
 
-  async function loadRows(org=organizationId) {
+  async function loadLeaves(org=organizationId) {\n    if(!org){setLeaveRequests([]);return;}\n    const params=new URLSearchParams({organization_id:org,date_from:dateFrom,date_to:dateTo});\n    const rows=await apiRequest(`/leave-requests?${params.toString()}`,token);\n    setLeaveRequests(rows);\n  }\n\n  async function loadRows(org=organizationId) {
     if(!org){setRecords([]);return;}
     const params=new URLSearchParams({organization_id:org,date_from:dateFrom,date_to:dateTo});
     const rows=await apiRequest(`/attendance/records?${params.toString()}`,token);
@@ -46,7 +48,7 @@ export default function Attendance({ token, profile, apiRequest }) {
             apiRequest(`/hr/employees?organization_id=${chosen}&limit=500`,token),
             apiRequest(`/attendance/records?organization_id=${chosen}&date_from=${dateFrom}&date_to=${dateTo}`,token)
           ]);
-          if(active){setEmployees(staff);setRecords(rows);setForm(f=>({...f,employee_id:f.employee_id||String(staff[0]?.id||"")}));}
+          if(active){setEmployees(staff);setRecords(rows);setForm(f=>({...f,employee_id:f.employee_id||String(staff[0]?.id||"")}));setLeaveForm(f=>({...f,employee_id:f.employee_id||String(staff[0]?.id||"")}));}
         }
       }catch(e){if(active)setError(e.message);}
       finally{if(active)setLoading(false);}
@@ -63,7 +65,7 @@ export default function Attendance({ token, profile, apiRequest }) {
       .catch(e=>setError(e.message));
   },[organizationId,dateFrom,dateTo]);
 
-  function change(key,value){
+  useEffect(()=>{\n    if(!organizationId)return;\n    loadLeaves().catch(e=>setError(e.message));\n  },[organizationId,dateFrom,dateTo]);\n\n  async function submitLeave(event){\n    event.preventDefault();setBusy(true);setError("");setNotice("");\n    try{\n      await apiRequest("/leave-requests",token,{method:"POST",body:JSON.stringify({...leaveForm,employee_id:Number(leaveForm.employee_id),requested_days:Number(leaveForm.requested_days)})});\n      setNotice("تم تسجيل طلب الرخصة وإحالته للمراجعة.");\n      await loadLeaves();\n    }catch(e){setError(e.message);}\n    finally{setBusy(false);}\n  }\n\n  async function decideLeave(id,decision){\n    setBusy(true);setError("");\n    try{await apiRequest(`/leave-requests/${id}/${decision}`,token,{method:"POST",body:JSON.stringify({decision_note:""})});await loadLeaves();setNotice(decision==="approve"?"تم اعتماد الرخصة.":"تم رفض طلب الرخصة.");}\n    catch(e){setError(e.message);}\n    finally{setBusy(false);}\n  }\n\n  function change(key,value){
     setForm(old=>{
       const next={...old,[key]:value};
       if(key==="status"){
@@ -111,6 +113,23 @@ export default function Attendance({ token, profile, apiRequest }) {
       <div className="payroll-table-wrap"><table className="payroll-table"><thead><tr><th>التاريخ</th><th>الموظف</th><th>الحالة</th><th>ساعات العمل</th><th>إضافي</th><th>الغياب</th><th>الاحتساب</th></tr></thead><tbody>
         {records.map(r=><tr key={r.id}><td>{r.work_date}</td><td>{employees.find(e=>e.id===r.employee_id)?.first_name_ar||r.employee_id}</td><td>{statuses.find(s=>s[0]===r.status)?.[1]||r.status}</td><td>{r.worked_hours}</td><td>{r.overtime_hours}</td><td>{r.absence_days}</td><td><span className={r.is_paid_absence?"state-open":"state-closed"}>{r.absence_days>0?(r.is_paid_absence?"مدفوع":"غير مدفوع"):"—"}</span></td></tr>)}
         {!records.length&&<tr><td colSpan="7" className="table-empty">{loading?"جارٍ التحميل...":"لا توجد سجلات في هذه الفترة."}</td></tr>}
+      </tbody></table></div>
+    </div>
+    <div className="payroll-panel">
+      <div className="payroll-panel-head"><div><Plus/><span><b>إدارة طلبات الرخص والعطل</b><small>طلب، مراجعة، اعتماد أو رفض — دون افتراض أرصدة أو مدد قانونية تلقائية</small></span></div></div>
+      {canWrite&&<form className="attendance-form leave-form" onSubmit={submitLeave}>
+        <label>الموظف<select required value={leaveForm.employee_id} onChange={e=>setLeaveForm(f=>({...f,employee_id:e.target.value}))}><option value="">اختر الموظف</option>{employees.map(e=><option key={e.id} value={e.id}>{e.employee_code} · {e.first_name_ar} {e.last_name_ar}</option>)}</select></label>
+        <label>نوع الرخصة<select value={leaveForm.leave_type} onChange={e=>setLeaveForm(f=>({...f,leave_type:e.target.value}))}>{[["annual","سنوية"],["sick","مرضية"],["exceptional","استثنائية"],["maternity","أمومة"],["paternity","أبوة"],["unpaid","بدون أجر"],["other","أخرى"]].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
+        <label>من تاريخ<input type="date" required value={leaveForm.start_date} onChange={e=>setLeaveForm(f=>({...f,start_date:e.target.value}))}/></label>
+        <label>إلى تاريخ<input type="date" required value={leaveForm.end_date} onChange={e=>setLeaveForm(f=>({...f,end_date:e.target.value}))}/></label>
+        <label>عدد الأيام<input type="number" min="0.25" max="366" step="0.25" required value={leaveForm.requested_days} onChange={e=>setLeaveForm(f=>({...f,requested_days:e.target.value}))}/></label>
+        <label className="paid-check"><input type="checkbox" checked={leaveForm.is_paid} onChange={e=>setLeaveForm(f=>({...f,is_paid:e.target.checked}))}/> رخصة مدفوعة</label>
+        <label className="attendance-notes">السبب<input required minLength="3" maxLength="1000" value={leaveForm.reason} onChange={e=>setLeaveForm(f=>({...f,reason:e.target.value}))} placeholder="سبب طلب الرخصة"/></label>
+        <div className="attendance-actions"><button className="primary-action" disabled={busy||!leaveForm.employee_id}><Save size={16}/> تسجيل الطلب</button></div>
+      </form>}
+      <div className="payroll-table-wrap"><table className="payroll-table"><thead><tr><th>الموظف</th><th>النوع</th><th>الفترة</th><th>الأيام</th><th>الأجر</th><th>الحالة</th>{canWrite&&<th>الإجراء</th>}</tr></thead><tbody>
+        {leaveRequests.map(r=><tr key={r.id}><td>{employees.find(e=>e.id===r.employee_id)?.first_name_ar||r.employee_id}</td><td>{{annual:"سنوية",sick:"مرضية",exceptional:"استثنائية",maternity:"أمومة",paternity:"أبوة",unpaid:"بدون أجر",other:"أخرى"}[r.leave_type]||r.leave_type}</td><td>{r.start_date} — {r.end_date}</td><td>{r.requested_days}</td><td>{r.is_paid?"مدفوعة":"غير مدفوعة"}</td><td><span className={r.status==="approved"?"state-open":r.status==="rejected"?"state-closed":"state-pending"}>{{pending:"قيد المراجعة",approved:"معتمدة",rejected:"مرفوضة",cancelled:"ملغاة"}[r.status]||r.status}</span></td>{canWrite&&<td>{r.status==="pending"&&<div className="run-actions"><button className="primary-action" disabled={busy} onClick={()=>decideLeave(r.id,"approve")}>اعتماد</button><button className="secondary-action" disabled={busy} onClick={()=>decideLeave(r.id,"reject")}>رفض</button></div>}</td>}</tr>)}
+        {!leaveRequests.length&&<tr><td colSpan={canWrite?7:6} className="table-empty">لا توجد طلبات رخص في هذه الفترة.</td></tr>}
       </tbody></table></div>
     </div>
     {loading&&<div className="payroll-loading"><LoaderCircle className="spin"/> جارٍ تحميل الحضور...</div>}
