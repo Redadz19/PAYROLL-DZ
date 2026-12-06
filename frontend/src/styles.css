@@ -126,3 +126,9 @@
 .hr-alert-state{display:inline-block;border-radius:20px;padding:5px 9px;font-size:10px;white-space:nowrap}
 .hr-alert-state.expired{background:#fff0ef;color:#bd4f49}.hr-alert-state.today{background:#fff5e7;color:#ad742e}.hr-alert-state.upcoming{background:#eaf7f2;color:#16856f}
 @media(max-width:750px){.hr-alert-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.hr-alert-filters{align-items:flex-start;flex-direction:column}.hr-alert-expired{margin-right:0}}
+
+.state-pending{font-size:9px;border-radius:20px;padding:5px 9px;white-space:nowrap;background:#fff8e8;color:#a87824}
+.leave-form{margin-bottom:16px}
+.leave-form .attendance-notes{grid-column:span 2}
+.leave-form .attendance-actions{align-self:end}
+@media(max-width:760px){.leave-form .attendance-notes{grid-column:span 1}}
