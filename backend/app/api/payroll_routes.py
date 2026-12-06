@@ -100,7 +100,7 @@ def create_payroll_rule_set(
             raise HTTPException(status_code=403, detail="لا يمكنك إنشاء قواعد لمؤسسة أخرى")
 
     record = PayrollRuleSetRecord(
-        **payload.model_dump(),
+        **payload.model_dump(exclude={"legal_sources"}),
         legal_sources=[source.model_dump(mode="json") for source in payload.legal_sources],
         status="draft",
         created_by_user_id=current_user.id,
