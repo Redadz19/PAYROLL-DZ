@@ -290,6 +290,7 @@ class Payslip(TimestampMixin, Base):
     rules_code_snapshot: Mapped[str] = mapped_column(String(60), nullable=False)
     rules_version_snapshot: Mapped[str] = mapped_column(String(40), nullable=False)
     calculation_snapshot: Mapped[dict] = mapped_column(JSON, nullable=False)
+    attendance_snapshot: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     totals_snapshot: Mapped[dict] = mapped_column(JSON, nullable=False)
 
 
