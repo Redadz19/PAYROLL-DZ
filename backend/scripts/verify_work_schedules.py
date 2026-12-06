@@ -101,6 +101,33 @@ with TestClient(app) as client:
     assert client.post(f"/api/v1/attendance/records/{record_id}/punch-out",
                        headers=admin_headers, json={"check_out_time": "16:45:00"}).status_code == 409
 
+    national_holiday = client.post("/api/v1/calendar/exceptions", headers=admin_headers, json={
+        "organization_id": None, "exception_date": "2026-12-14",
+        "day_type": "holiday", "name_ar": "عطلة وطنية للاختبار",
+    })
+    assert national_holiday.status_code == 201, national_holiday.text
+    organization_workday = client.post("/api/v1/calendar/exceptions", headers=admin_headers, json={
+        "organization_id": org_a_id, "exception_date": "2026-12-14",
+        "day_type": "working_day", "name_ar": "استثناء عمل للمؤسسة",
+    })
+    assert organization_workday.status_code == 201, organization_workday.text
+    override_punch = client.post("/api/v1/attendance/punch-in", headers=admin_headers, json={
+        "employee_id": employee_a_id, "work_date": "2026-12-14", "check_in_time": "08:20:00",
+    })
+    assert override_punch.status_code == 201, override_punch.text
+    assert override_punch.json()["late_minutes"] == 10
+
+    global_holiday = client.post("/api/v1/calendar/exceptions", headers=admin_headers, json={
+        "organization_id": None, "exception_date": "2026-12-21",
+        "day_type": "holiday", "name_ar": "عطلة وطنية ثانية للاختبار",
+    })
+    assert global_holiday.status_code == 201, global_holiday.text
+    holiday_punch = client.post("/api/v1/attendance/punch-in", headers=admin_headers, json={
+        "employee_id": employee_a_id, "work_date": "2026-12-21", "check_in_time": "08:30:00",
+    })
+    assert holiday_punch.status_code == 201, holiday_punch.text
+    assert holiday_punch.json()["late_minutes"] == 0
+
     visible = client.get("/api/v1/work-schedules", headers=reader_headers, params={"organization_id": org_a_id})
     assert visible.status_code == 200 and len(visible.json()) == 1, visible.text
     forbidden = client.get("/api/v1/work-schedules", headers=reader_headers, params={"organization_id": org_b_id})
