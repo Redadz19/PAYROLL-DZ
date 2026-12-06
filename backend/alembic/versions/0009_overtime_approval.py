@@ -13,12 +13,20 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.add_column("attendance_records", sa.Column("overtime_approved", sa.Boolean(), nullable=False, server_default=sa.false()))
-    op.add_column("attendance_records", sa.Column("overtime_approved_by_user_id", sa.Integer(), sa.ForeignKey("users.id"), nullable=True))
-    op.add_column("attendance_records", sa.Column("overtime_approved_at", sa.DateTime(timezone=True), nullable=True))
+    # Batch mode keeps this migration compatible with SQLite and PostgreSQL.
+    with op.batch_alter_table("attendance_records") as batch_op:
+        batch_op.add_column(sa.Column("overtime_approved", sa.Boolean(), nullable=False, server_default=sa.false()))
+        batch_op.add_column(sa.Column("overtime_approved_by_user_id", sa.Integer(), nullable=True))
+        batch_op.create_foreign_key(
+            "fk_attendance_overtime_approved_by_user",
+            "users", ["overtime_approved_by_user_id"], ["id"],
+        )
+        batch_op.add_column(sa.Column("overtime_approved_at", sa.DateTime(timezone=True), nullable=True))
 
 
 def downgrade() -> None:
-    op.drop_column("attendance_records", "overtime_approved_at")
-    op.drop_column("attendance_records", "overtime_approved_by_user_id")
-    op.drop_column("attendance_records", "overtime_approved")
+    with op.batch_alter_table("attendance_records") as batch_op:
+        batch_op.drop_column("overtime_approved_at")
+        batch_op.drop_constraint("fk_attendance_overtime_approved_by_user", type_="foreignkey")
+        batch_op.drop_column("overtime_approved_by_user_id")
+        batch_op.drop_column("overtime_approved")
