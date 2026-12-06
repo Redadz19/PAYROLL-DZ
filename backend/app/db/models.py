@@ -376,3 +376,35 @@ class AttendanceRecord(TimestampMixin, Base):
     is_paid_absence: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     notes: Mapped[str | None] = mapped_column(String(500))
     entered_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+
+
+class LeaveRequest(TimestampMixin, Base):
+    """Employee leave request with an explicit approval decision and audit lineage."""
+    __tablename__ = "leave_requests"
+    __table_args__ = (
+        CheckConstraint("end_date >= start_date", name="ck_leave_request_dates"),
+        CheckConstraint("requested_days > 0 AND requested_days <= 366", name="ck_leave_request_days"),
+        CheckConstraint(
+            "leave_type IN ('annual', 'sick', 'exceptional', 'maternity', 'paternity', 'unpaid', 'other')",
+            name="ck_leave_request_type",
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'approved', 'rejected', 'cancelled')",
+            name="ck_leave_request_status",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), nullable=False, index=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), nullable=False, index=True)
+    leave_type: Mapped[str] = mapped_column(String(30), nullable=False, index=True)
+    start_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    end_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    requested_days: Mapped[Decimal] = mapped_column(Numeric(6, 2), nullable=False)
+    is_paid: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    reason: Mapped[str] = mapped_column(String(1000), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False, index=True)
+    decision_note: Mapped[str | None] = mapped_column(String(1000))
+    requested_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    decided_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
