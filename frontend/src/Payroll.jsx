@@ -24,6 +24,9 @@ export default function Payroll({ token, profile, apiRequest }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [enableSocialSecurity, setEnableSocialSecurity] = useState(true);
+  const [enableIncomeTax, setEnableIncomeTax] = useState(true);
+  const [moduleVersion, setModuleVersion] = useState("");
 
   const canWrite = profile.is_superuser || profile.permissions?.includes("hr:write");
   const canApprove = profile.is_superuser || profile.permissions?.includes("payroll:approve");
@@ -49,7 +52,7 @@ export default function Payroll({ token, profile, apiRequest }) {
 
   async function loadRules(org = organizationId) {
     if (!org) { setRules([]); return; }
-    const rows = await apiRequest(`/payroll/rules?organization_id=${org}`, token);
+    const rows = await apiRequest(`/payroll/rules?organization_id=${org}&include_drafts=true`, token);
     setRules(rows);
     if (ruleId && !rows.some(row => String(row.id) === String(ruleId))) setRuleId("");
   }
@@ -126,6 +129,41 @@ export default function Payroll({ token, profile, apiRequest }) {
     finally { setBusy(false); }
   }
 
+  async function createModuleDraft() {
+    if (!selectedRule || selectedRule.status !== "validated" || !moduleVersion.trim()) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const draft = await apiRequest(`/payroll/rules/${selectedRule.id}/clone-modules`, token, {
+        method: "POST",
+        body: JSON.stringify({
+          version: moduleVersion.trim(),
+          effective_from: selectedRule.effective_from,
+          effective_to: selectedRule.effective_to,
+          enable_social_security: enableSocialSecurity,
+          enable_income_tax: enableIncomeTax
+        })
+      });
+      await loadRules();
+      setRuleId(String(draft.id));
+      setNotice("تم إنشاء إصدار مسودة بإعدادات الوحدات الجديدة. راجع الإعدادات ثم اعتمده قبل استخدامه في دورة أجور.");
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  }
+
+  async function validateRuleDraft() {
+    if (!selectedRule || selectedRule.status !== "draft") return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await apiRequest(`/payroll/rules/${selectedRule.id}/validate`, token, {
+        method: "POST",
+        body: JSON.stringify({ verification_note: "تمت مراجعة إعدادات وحدات الضمان الاجتماعي وIRG ومراجعها القانونية قبل اعتماد هذا الإصدار." })
+      });
+      await loadRules();
+      setNotice("تم اعتماد إصدار القواعد. يمكن استخدامه في دورة أجور جديدة.");
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  }
+
   async function createRun() {
     if (!periodId || !ruleId) return;
     setBusy(true); setError(""); setNotice("");
@@ -154,13 +192,16 @@ export default function Payroll({ token, profile, apiRequest }) {
     finally { setBusy(false); }
   }
 
+  const runConfig = selectedRun?.rule_snapshot?.calculation_config || {};
+  const socialEnabled = runConfig.enable_social_security !== false;
+  const taxEnabled = runConfig.enable_income_tax !== false;
   const summaryCards = useMemo(() => [
     ["إجمالي الاستحقاقات", totals.gross_earnings],
-    ["اشتراك العامل", totals.employee_social_contribution],
-    ["ضريبة الدخل", totals.income_tax],
+    ...(socialEnabled ? [["اشتراك العامل", totals.employee_social_contribution]] : []),
+    ...(taxEnabled ? [["ضريبة الدخل", totals.income_tax]] : []),
     ["صافي الرواتب", totals.net_payable],
     ["تكلفة المستخدم", totals.total_employer_cost]
-  ], [selectedRun]);
+  ], [selectedRun, socialEnabled, taxEnabled]);
 
   return <div className="payroll-page" dir="rtl">
     <div className="page-heading">
@@ -188,8 +229,8 @@ export default function Payroll({ token, profile, apiRequest }) {
       <div className="payroll-panel-head"><div><Wallet/><span><b>تشغيل الرواتب</b><small>{monthNames[selectedPeriod.month-1]} {selectedPeriod.year} · حالة الدورة: {selectedPeriod.status==="closed"?"مقفلة":"مفتوحة"}</small></span></div><span className={selectedPeriod.status==="closed"?"state-closed":"state-open"}>{selectedPeriod.status==="closed"?"مقفلة":"مفتوحة"}</span></div>
       {canWrite && selectedPeriod.status==="open" && <div className="create-period-form">
         <b>بدء تشغيل جديد</b>
-        <label className="rule-select">مجموعة القواعد المعتمدة<select value={ruleId} onChange={e=>setRuleId(e.target.value)}><option value="">اختر مجموعة القواعد</option>{rules.map(r=><option key={r.id} value={r.id}>{r.name_ar} · {r.code} · {r.version}</option>)}</select></label>
-        <button className="primary-action" onClick={createRun} disabled={busy || !ruleId}><Plus size={16}/> إنشاء تشغيل</button>
+        <label className="rule-select">مجموعة القواعد المعتمدة<select value={ruleId} onChange={e=>{const value=e.target.value;setRuleId(value);const item=rules.find(r=>String(r.id)===value);const cfg=item?.calculation_config||{};setEnableSocialSecurity(cfg.enable_social_security!==false);setEnableIncomeTax(cfg.enable_income_tax!==false);setModuleVersion(item?String(item.version)+"-next":"");}}><option value="">اختر مجموعة القواعد</option>{rules.map(r=><option key={r.id} value={r.id}>{r.name_ar} · {r.code} · {r.version} · {r.status==="draft"?"مسودة":"معتمدة"}</option>)}</select></label>
+        <button className="primary-action" onClick={createRun} disabled={busy || !ruleId || selectedRule?.status!=="validated"}><Plus size={16}/> إنشاء تشغيل</button>
       </div>}
       <div className="runs-list">
         <label>التشغيلات<select value={runId} onChange={e=>setRunId(e.target.value)}><option value="">اختر تشغيل</option>{runs.map(r=><option key={r.id} value={r.id}>تشغيل #{r.sequence} · {({draft:"مسودة",calculated:"محسوب",approved:"معتمد",closed:"مقفل",superseded:"مستبدل"})[r.status] || r.status}</option>)}</select></label>
@@ -201,13 +242,27 @@ export default function Payroll({ token, profile, apiRequest }) {
       </div>
     </section>}
 
+    {selectedRule && <section className="payroll-panel">
+      <div className="payroll-panel-head"><div><FileText/><span><b>إعدادات الضمان الاجتماعي والضريبة</b><small>{selectedRule.code} · الإصدار {selectedRule.version} · {selectedRule.status==="draft"?"مسودة":"معتمد"}</small></span></div><span className={selectedRule.status==="validated"?"state-open":"state-closed"}>{selectedRule.status==="validated"?"معتمد":"مسودة"}</span></div>
+      <p className="payroll-hint">تغيير هذه الخيارات ينشئ إصداراً جديداً من القواعد ولا يغيّر كشوف الرواتب أو الإصدارات السابقة.</p>
+      <div className="payroll-controls">
+        <label className="module-switch"><input type="checkbox" checked={enableSocialSecurity} onChange={e=>setEnableSocialSecurity(e.target.checked)} disabled={selectedRule.status!=="validated"}/><span><b>الضمان الاجتماعي</b><small>احتساب وعاء الاشتراك وحصة العامل والمستخدم</small></span></label>
+        <label className="module-switch"><input type="checkbox" checked={enableIncomeTax} onChange={e=>setEnableIncomeTax(e.target.checked)} disabled={selectedRule.status!=="validated"}/><span><b>ضريبة الدخل الإجمالي IRG</b><small>احتساب الوعاء الضريبي والاقتطاع والتخفيضات</small></span></label>
+      </div>
+      {canWrite && selectedRule.status==="validated" && <div className="create-period-form">
+        <label>رقم الإصدار الجديد<input value={moduleVersion} onChange={e=>setModuleVersion(e.target.value)} placeholder="مثال: 1.1" maxLength={40}/></label>
+        <button className="primary-action" onClick={createModuleDraft} disabled={busy || !moduleVersion.trim()}><Plus size={16}/> إنشاء إصدار بهذه الإعدادات</button>
+      </div>}
+      {selectedRule.status==="draft" && <div className="payroll-alert">هذه مسودة غير قابلة للاستخدام في حساب الأجور حتى اعتمادها من المشرف الأعلى بعد مراجعة المراجع القانونية.</div>}
+      {selectedRule.status==="draft" && profile.is_superuser && <button className="primary-action" onClick={validateRuleDraft} disabled={busy}><CheckCircle2 size={16}/> اعتماد إصدار القواعد</button>}
+    </section>}
     {selectedRun && <section className="payroll-panel">
-      <div className="payroll-panel-head"><div><FileText/><span><b>ملخص التشغيل</b><small>القواعد: {selectedRun.rule_snapshot?.code} · الإصدار {selectedRun.rule_snapshot?.version}</small></span></div><span className="state-open">{selectedRun.status}</span></div>
+      <div className="payroll-panel-head"><div><FileText/><span><b>ملخص التشغيل</b><small>القواعد: {selectedRun.rule_snapshot?.code} · الإصدار {selectedRun.rule_snapshot?.version}</small><small>الضمان الاجتماعي: {socialEnabled?"مفعّل":"معطّل"} · IRG: {taxEnabled?"مفعّل":"معطّل"}</small></span></div><span className="state-open">{selectedRun.status}</span></div>
       {selectedRun.status!=="draft" && <div className="payroll-summary-grid">{summaryCards.map(([label,value])=><div key={label}><small>{label}</small><b>{money(value, selectedRun.rule_snapshot?.currency || "DZD")}</b></div>)}</div>}
       <div className="payroll-panel-head slips-head"><div><UsersIcon/><span><b>كشوف الموظفين</b><small>{slipCount} كشف راتب محفوظ</small></span></div><button className="secondary-action" onClick={()=>window.print()} disabled={!slipCount}><Printer size={15}/> طباعة الصفحة</button></div>
-      <div className="payroll-table-wrap"><table className="payroll-table"><thead><tr><th>الموظف</th><th>الأجر الخام</th><th>اشتراك العامل</th><th>ضريبة الدخل</th><th>اقتطاعات أخرى</th><th>الصافي المستحق</th></tr></thead><tbody>
-        {slips.map(s=><tr key={s.id}><td><b>{s.employee_name_snapshot}</b><small>{s.employee_code_snapshot}</small></td><td>{money(s.totals_snapshot.gross_earnings,s.currency)}</td><td>{money(s.totals_snapshot.employee_social_contribution,s.currency)}</td><td>{money(s.totals_snapshot.income_tax,s.currency)}</td><td>{money(s.totals_snapshot.other_employee_deductions,s.currency)}</td><td className="net-value">{money(s.totals_snapshot.net_payable,s.currency)}</td></tr>)}
-        {!slips.length && <tr><td colSpan="6" className="table-empty">لا توجد كشوف محفوظة. أنشئ التشغيل ثم نفّذ الحساب.</td></tr>}
+      <div className="payroll-table-wrap"><table className="payroll-table"><thead><tr><th>الموظف</th><th>الأجر الخام</th>{socialEnabled&&<th>اشتراك العامل</th>}{taxEnabled&&<th>ضريبة الدخل</th>}<th>اقتطاعات أخرى</th><th>الصافي المستحق</th></tr></thead><tbody>
+        {slips.map(s=><tr key={s.id}><td><b>{s.employee_name_snapshot}</b><small>{s.employee_code_snapshot}</small></td><td>{money(s.totals_snapshot.gross_earnings,s.currency)}</td>{socialEnabled&&<td>{money(s.totals_snapshot.employee_social_contribution,s.currency)}</td>}{taxEnabled&&<td>{money(s.totals_snapshot.income_tax,s.currency)}</td>}<td>{money(s.totals_snapshot.other_employee_deductions,s.currency)}</td><td className="net-value">{money(s.totals_snapshot.net_payable,s.currency)}</td></tr>)}
+        {!slips.length && <tr><td colSpan={4 + Number(socialEnabled) + Number(taxEnabled)} className="table-empty">لا توجد كشوف محفوظة. أنشئ التشغيل ثم نفّذ الحساب.</td></tr>}
       </tbody></table></div>
     </section>}
     {loading && <div className="payroll-loading"><LoaderCircle className="spin"/> جارٍ تحميل بيانات الأجور...</div>}
