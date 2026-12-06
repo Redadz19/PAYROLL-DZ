@@ -329,7 +329,7 @@ with TestClient(app) as client:
         employee_four = Employee(
             organization_id=org_id, employee_code="CYCLE-004",
             first_name_ar="موظف", last_name_ar="أساس ثلاثين",
-            hire_date=date(2026, 10, 16), employment_status="active",
+            hire_date=date(2026, 10, 17), employment_status="active",
         )
         db.add(employee_four)
         db.flush()
