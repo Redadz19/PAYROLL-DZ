@@ -96,6 +96,21 @@ export default function Attendance({ token, profile, apiRequest }) {
     finally{setBusy(false);}
   }
 
+  async function approveOvertime(id){
+    setBusy(true);setError("");setNotice("");
+    try{await apiRequest(`/attendance/records/${id}/approve-overtime`,token,{method:"POST"});await loadRows();setNotice("تم اعتماد الساعات الإضافية، وستدخل في حساب الأجر وفق قواعد المؤسسة.");}
+    catch(e){setError(e.message);}
+    finally{setBusy(false);}
+  }
+
+  async function reopenOvertime(id){
+    if(!window.confirm("سيؤدي ذلك إلى استبعاد الساعات من حساب الأجر إلى حين إعادة اعتمادها. هل تريد المتابعة؟"))return;
+    setBusy(true);setError("");setNotice("");
+    try{await apiRequest(`/attendance/records/${id}/reopen-overtime`,token,{method:"POST"});await loadRows();setNotice("أعيدت الساعات الإضافية إلى حالة المراجعة.");}
+    catch(e){setError(e.message);}
+    finally{setBusy(false);}
+  }
+
   async function decideLeave(id,decision){
     setBusy(true);setError("");
     try{await apiRequest(`/leave-requests/${id}/${decision}`,token,{method:"POST",body:JSON.stringify({decision_note:""})});await loadLeaves();setNotice(decision==="approve"?"تم اعتماد الرخصة.":"تم رفض طلب الرخصة.");}
@@ -257,9 +272,9 @@ export default function Attendance({ token, profile, apiRequest }) {
     <div className="payroll-panel">
       <div className="payroll-panel-head"><div><Search/><span><b>سجلات الفترة</b><small>{records.length} سجل</small></span></div></div>
       <div className="attendance-filters"><label>من تاريخ<input type="date" value={dateFrom} onChange={e=>setDateFrom(e.target.value)}/></label><label>إلى تاريخ<input type="date" value={dateTo} onChange={e=>setDateTo(e.target.value)}/></label></div>
-      <div className="payroll-table-wrap"><table className="payroll-table"><thead><tr><th>التاريخ</th><th>الموظف</th><th>الحالة</th><th>الدخول</th><th>الخروج</th><th>التأخر</th><th>الخروج المبكر</th><th>ساعات العمل</th><th>إضافي</th><th>الغياب</th><th>الاحتساب</th></tr></thead><tbody>
-        {records.map(r=><tr key={r.id}><td>{r.work_date}</td><td>{employees.find(e=>e.id===r.employee_id)?.first_name_ar||r.employee_id}</td><td>{statuses.find(s=>s[0]===r.status)?.[1]||r.status}</td><td>{r.check_in_time||"—"}</td><td>{r.check_out_time||"—"}</td><td>{r.late_minutes||0} د</td><td>{r.early_leave_minutes||0} د</td><td>{r.worked_hours}</td><td>{r.overtime_hours}</td><td>{r.absence_days}</td><td><span className={r.is_paid_absence?"state-open":"state-closed"}>{r.absence_days>0?(r.is_paid_absence?"مدفوع":"غير مدفوع"):"—"}</span></td></tr>)}
-        {!records.length&&<tr><td colSpan="11" className="table-empty">{loading?"جارٍ التحميل...":"لا توجد سجلات في هذه الفترة."}</td></tr>}
+      <div className="payroll-table-wrap"><table className="payroll-table"><thead><tr><th>التاريخ</th><th>الموظف</th><th>الحالة</th><th>الدخول</th><th>الخروج</th><th>التأخر</th><th>الخروج المبكر</th><th>ساعات العمل</th><th>إضافي</th><th>اعتماد الإضافي</th><th>الغياب</th><th>الاحتساب</th>{canWrite&&<th>الإجراء</th>}</tr></thead><tbody>
+        {records.map(r=><tr key={r.id}><td>{r.work_date}</td><td>{employees.find(e=>e.id===r.employee_id)?.first_name_ar||r.employee_id}</td><td>{statuses.find(s=>s[0]===r.status)?.[1]||r.status}</td><td>{r.check_in_time||"—"}</td><td>{r.check_out_time||"—"}</td><td>{r.late_minutes||0} د</td><td>{r.early_leave_minutes||0} د</td><td>{r.worked_hours}</td><td>{r.overtime_hours}</td><td><span className={r.overtime_approved?"state-open":r.overtime_hours>0?"state-pending":"state-closed"}>{r.overtime_hours>0?(r.overtime_approved?"معتمد":"بانتظار الاعتماد"):"—"}</span></td><td>{r.absence_days}</td><td><span className={r.is_paid_absence?"state-open":"state-closed"}>{r.absence_days>0?(r.is_paid_absence?"مدفوع":"غير مدفوع"):"—"}</span></td>{canWrite&&<td>{r.overtime_hours>0&&(r.overtime_approved?<button type="button" className="secondary-action" disabled={busy} onClick={()=>reopenOvertime(r.id)}>إعادة للمراجعة</button>:<button type="button" className="primary-action" disabled={busy} onClick={()=>approveOvertime(r.id)}>اعتماد الإضافي</button>)}</td>}</tr>)}
+        {!records.length&&<tr><td colSpan={canWrite?13:12} className="table-empty">{loading?"جارٍ التحميل...":"لا توجد سجلات في هذه الفترة."}</td></tr>}
       </tbody></table></div>
     </div>
     <div className="payroll-panel">
