@@ -17,9 +17,12 @@ depends_on = None
 
 def upgrade() -> None:
     bind = op.get_bind()
-    # Keep this baseline migration stable: newer tables belong in later revisions.\n    tables = [table for table in Base.metadata.sorted_tables if table.name != "payroll_rule_sets"]\n    Base.metadata.create_all(bind=bind, tables=tables, checkfirst=True)
+    # Keep this baseline migration stable: newer tables belong in later revisions.
+    tables = [table for table in Base.metadata.sorted_tables if table.name != "payroll_rule_sets"]
+    Base.metadata.create_all(bind=bind, tables=tables, checkfirst=True)
 
 
 def downgrade() -> None:
     bind = op.get_bind()
-    tables = [table for table in Base.metadata.sorted_tables if table.name != "payroll_rule_sets"]\n    Base.metadata.drop_all(bind=bind, tables=tables, checkfirst=True)
+    tables = [table for table in Base.metadata.sorted_tables if table.name != "payroll_rule_sets"]
+    Base.metadata.drop_all(bind=bind, tables=tables, checkfirst=True)
