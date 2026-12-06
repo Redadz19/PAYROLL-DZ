@@ -134,5 +134,4 @@ export default function EmployeeDocuments({ employee, token, canWrite, apiReques
       {loading ? <div className="documents-empty"><LoaderCircle className="spin"/> جارٍ تحميل السجل...</div> : assignments.length===0 ? <div className="documents-empty"><b>لا توجد حركات مهنية مسجلة</b><small>يمكن تسجيل التعيينات والتحويلات من قسم المسار المهني.</small></div> : <div className="documents-table-wrap"><table className="documents-table"><thead><tr><th>تاريخ السريان</th><th>تاريخ النهاية</th><th>مرجع / سبب الحركة</th></tr></thead><tbody>{assignments.map(x=><tr key={x.id}><td>{x.effective_from}</td><td>{x.effective_to||"مستمر"}</td><td>{x.reason||"تغيير مهني"}</td></tr>)}</tbody></table></div>}
     </>}
   </section>;
-  </section>;
 }
