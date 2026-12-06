@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.auth_dependencies import get_current_active_user, require_permissions
-from app.db.models import AttendanceRecord, AuditLog, Employee, EmployeePayComponent, Organization, PayComponent, PayrollRuleSetRecord, User
+from app.db.models import AttendanceRecord, AuditLog, Employee, EmployeePayComponent, Organization, PayComponent, PayrollRuleSetRecord, User, WorkCalendarException
 from app.db.session import get_db
 from app.schemas.payroll import (
     EmployeePayComponentCreate, EmployeePayComponentRead, PayComponentCreate,
@@ -403,17 +403,21 @@ def list_employee_pay_components(
 
 
 
-def _scheduled_workdays(start, end, rest_weekdays):
+def _scheduled_workdays(start, end, rest_weekdays, holiday_dates=(), working_overrides=()):
     rest = set(rest_weekdays)
+    holidays = set(holiday_dates)
+    overrides = set(working_overrides)
     if any(not isinstance(day, int) or isinstance(day, bool) or day < 0 or day > 6 for day in rest):
         raise ValueError("weekly_rest_days يجب أن يحتوي أرقام أيام الأسبوع من 0 إلى 6")
     return sum(
         1 for offset in range((end - start).days + 1)
-        if (start + timedelta(days=offset)).weekday() not in rest
+        if (((start + timedelta(days=offset)).weekday() not in rest
+             and (start + timedelta(days=offset)) not in holidays)
+            or (start + timedelta(days=offset)) in overrides)
     )
 
 
-def _proration_factor(start, end, period_start, period_end, method, rest_weekdays):
+def _proration_factor(start, end, period_start, period_end, method, rest_weekdays, holiday_dates=(), working_overrides=()):
     if end < start:
         return Decimal("0")
     full_coverage = start == period_start and end == period_end
@@ -430,8 +434,8 @@ def _proration_factor(start, end, period_start, period_end, method, rest_weekday
         numerator = Decimal((end - start).days + 1)
         denominator = Decimal("30")
     elif method == "scheduled_workdays":
-        denominator = Decimal(_scheduled_workdays(period_start, period_end, rest_weekdays))
-        numerator = Decimal(_scheduled_workdays(start, end, rest_weekdays))
+        denominator = Decimal(_scheduled_workdays(period_start, period_end, rest_weekdays, holiday_dates, working_overrides))
+        numerator = Decimal(_scheduled_workdays(start, end, rest_weekdays, holiday_dates, working_overrides))
     else:
         raise ValueError("طريقة التناسب الزمني غير صالحة")
     if denominator <= 0:
@@ -477,6 +481,18 @@ def preview_employee_payroll(
         )
         proration_method = config.get("proration_method", "none")
         rest_weekdays = config.get("weekly_rest_days", [])
+        calendar_records = db.scalars(select(WorkCalendarException).where(
+            WorkCalendarException.exception_date >= period_start,
+            WorkCalendarException.exception_date <= period_end,
+            (WorkCalendarException.organization_id == employee.organization_id) |
+            (WorkCalendarException.organization_id.is_(None)),
+        ).order_by(WorkCalendarException.exception_date)).all()
+        calendar_by_date = {}
+        for calendar_record in calendar_records:
+            if calendar_record.exception_date not in calendar_by_date or calendar_record.organization_id == employee.organization_id:
+                calendar_by_date[calendar_record.exception_date] = calendar_record
+        holiday_dates = {day for day, record in calendar_by_date.items() if record.day_type == "holiday"}
+        working_overrides = {day for day, record in calendar_by_date.items() if record.day_type == "working_day"}
         assignments = db.execute(
             select(EmployeePayComponent, PayComponent)
             .join(PayComponent, PayComponent.id == EmployeePayComponent.pay_component_id)
@@ -499,7 +515,7 @@ def preview_employee_payroll(
             overlap_end = min(assignment.effective_to or period_end, period_end)
             factor = _proration_factor(
                 overlap_start, overlap_end, period_start, period_end,
-                proration_method, rest_weekdays,
+                proration_method, rest_weekdays, holiday_dates, working_overrides,
             )
             amount = (assignment.amount * factor).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             if amount == 0:
@@ -541,7 +557,7 @@ def preview_employee_payroll(
             elif divisor_method == "fixed_30":
                 divisor = Decimal("30")
             else:
-                divisor = Decimal(_scheduled_workdays(period_start, period_end, rest_weekdays))
+                divisor = Decimal(_scheduled_workdays(period_start, period_end, rest_weekdays, holiday_dates, working_overrides))
             if divisor <= 0 or unpaid_absence_days > divisor:
                 raise ValueError("عدد أيام الغياب غير متوافق مع أساس الاقتطاع")
             amount = (prorated_by_code[base_code] * unpaid_absence_days / divisor).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
