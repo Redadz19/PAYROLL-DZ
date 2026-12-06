@@ -416,6 +416,9 @@ def _scheduled_workdays(start, end, rest_weekdays):
 def _proration_factor(start, end, period_start, period_end, method, rest_weekdays):
     if end < start:
         return Decimal("0")
+    full_coverage = start == period_start and end == period_end
+    if full_coverage:
+        return Decimal("1")
     if method == "none":
         if start != period_start or end != period_end:
             raise ValueError("يوجد عنصر أجر لا يغطي فترة الراتب كاملة")
@@ -424,8 +427,7 @@ def _proration_factor(start, end, period_start, period_end, method, rest_weekday
         denominator = Decimal((period_end - period_start).days + 1)
         numerator = Decimal((end - start).days + 1)
     elif method == "fixed_30":
-        period_days = Decimal((period_end - period_start).days + 1)
-        numerator = Decimal("30") * Decimal((end - start).days + 1) / period_days
+        numerator = Decimal((end - start).days + 1)
         denominator = Decimal("30")
     elif method == "scheduled_workdays":
         denominator = Decimal(_scheduled_workdays(period_start, period_end, rest_weekdays))
