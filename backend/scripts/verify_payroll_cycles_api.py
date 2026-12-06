@@ -234,6 +234,7 @@ with TestClient(app) as client:
             verification_note="اختبار آلي فقط، لا يمثل اعتماداً قانونياً.",
         )
         db.add(proration_rules)
+        db.flush()
         employee_three_id, proration_rule_id = employee_three.id, proration_rules.id
         db.commit()
 
