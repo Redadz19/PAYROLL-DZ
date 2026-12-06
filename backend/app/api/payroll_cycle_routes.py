@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.api.auth_dependencies import require_permissions
 from app.api.payroll_routes import _build_engine_rules
 from app.db.models import (
-    AuditLog, Employee, EmployeePayComponent, Organization, PayComponent,
+    AttendanceRecord, AuditLog, Employee, EmployeePayComponent, Organization, PayComponent,
     PayrollPeriod, PayrollRuleSetRecord, PayrollRun, Payslip, PayslipLine,
     Permission, RolePermission, User, UserRole,
 )
@@ -56,6 +56,43 @@ def _audit(db: Session, user: User, org_id: int, action: str, entity: str, entit
         user_id=user.id, organization_id=org_id, action=action,
         entity_type=entity, entity_id=str(entity_id), details=details,
     ))
+
+
+def _scheduled_days(start, end, rest_weekdays):
+    rest = set(rest_weekdays)
+    if any(not isinstance(day, int) or day < 0 or day > 6 for day in rest):
+        raise ValueError("weekly_rest_days يجب أن يحتوي أرقام أيام الأسبوع من 0 إلى 6")
+    return sum(1 for offset in range((end - start).days + 1)
+               if (start + __import__("datetime").timedelta(days=offset)).weekday() not in rest)
+
+
+def _proration_factor(start, end, period_start, period_end, method, rest_weekdays):
+    overlap_start = max(start, period_start)
+    overlap_end = min(end, period_end)
+    if overlap_end < overlap_start:
+        return Decimal("0")
+    full_coverage = overlap_start == period_start and overlap_end == period_end
+    if method == "none":
+        if not full_coverage:
+            raise ValueError("يوجد عنصر أجر لا يغطي الشهر كاملاً؛ اختر طريقة تناسب زمني معتمدة في مجموعة القواعد")
+        return Decimal("1")
+    if method == "calendar_days":
+        denominator = Decimal((period_end - period_start).days + 1)
+        numerator = Decimal((overlap_end - overlap_start).days + 1)
+    elif method == "fixed_30":
+        month_days = Decimal((period_end - period_start).days + 1)
+        numerator = Decimal("30") * Decimal((overlap_end - overlap_start).days + 1) / month_days
+        denominator = Decimal("30")
+    elif method == "scheduled_workdays":
+        denominator = Decimal(_scheduled_days(period_start, period_end, rest_weekdays))
+        numerator = Decimal(_scheduled_days(overlap_start, overlap_end, rest_weekdays))
+    else:
+        raise ValueError("proration_method يجب أن يكون none أو calendar_days أو fixed_30 أو scheduled_workdays")
+    if denominator <= 0:
+        raise ValueError("لا توجد أيام احتساب صالحة في فترة الراتب")
+    return numerator / denominator
+
+
 
 
 @router.post("/periods", response_model=PayrollPeriodRead, status_code=status.HTTP_201_CREATED)
@@ -222,6 +259,13 @@ def calculate_payroll_run(
         db.execute(delete(Payslip).where(Payslip.payroll_run_id == run.id))
 
         totals = {field: Decimal("0.00") for field in TOTAL_FIELDS}
+        config = run.rule_snapshot["calculation_config"]
+        proration_method = config.get("proration_method", "none")
+        rest_weekdays = config.get("weekly_rest_days", [])
+        absence_code = config.get("absence_deduction_component_code")
+        absence_divisor_method = config.get("absence_deduction_divisor", "calendar_days")
+        if absence_code and not str(absence_code).strip():
+            raise ValueError("رمز عنصر اقتطاع الغياب غير صالح")
         for employee in employees:
             assigned = db.execute(
                 select(EmployeePayComponent, PayComponent)
@@ -235,19 +279,72 @@ def calculate_payroll_run(
             ).all()
             if not assigned:
                 raise ValueError(f"الموظف {employee.employee_code} لا يملك عناصر أجر مسندة")
+
             pay_items = []
+            line_rows = []
+            prorated_by_code = {}
             for assignment, component in assigned:
-                if assignment.effective_from > period.period_start or (
-                    assignment.effective_to is not None and assignment.effective_to < period.period_end
-                ):
-                    raise ValueError(
-                        f"عنصر الأجر {component.code} للموظف {employee.employee_code} لا يغطي الشهر كاملاً؛ التناسب الزمني غير مطبق بعد"
-                    )
+                overlap_start = max(assignment.effective_from, period.period_start)
+                overlap_end = min(assignment.effective_to or period.period_end, period.period_end)
+                factor = _proration_factor(
+                    overlap_start, overlap_end, period.period_start, period.period_end,
+                    proration_method, rest_weekdays,
+                )
+                amount = (assignment.amount * factor).quantize(Decimal("0.01"))
+                if amount == 0:
+                    continue
                 pay_items.append(PayItem(
-                    code=component.code, label=component.name_ar, amount=assignment.amount,
+                    code=component.code, label=component.name_ar, amount=amount,
                     kind=component.kind, taxable_for_irg=component.taxable_for_irg,
                     subject_to_social_security=component.subject_to_social_security,
                 ))
+                line_rows.append((
+                    component.code, component.name_ar, component.kind, amount,
+                    component.taxable_for_irg, component.subject_to_social_security,
+                ))
+                prorated_by_code[component.code] = prorated_by_code.get(component.code, Decimal("0")) + amount
+
+            attendance = db.scalars(select(AttendanceRecord).where(
+                AttendanceRecord.employee_id == employee.id,
+                AttendanceRecord.work_date >= period.period_start,
+                AttendanceRecord.work_date <= period.period_end,
+            ).order_by(AttendanceRecord.work_date)).all()
+            unpaid_absence_days = sum(
+                (record.absence_days for record in attendance if not record.is_paid_absence),
+                Decimal("0"),
+            )
+            if unpaid_absence_days and absence_code:
+                base_code = config.get("absence_deduction_basis_component_code")
+                if not base_code or base_code not in prorated_by_code:
+                    raise ValueError(
+                        f"لا يوجد عنصر أساس صالح لاقتطاع الغياب للموظف {employee.employee_code}"
+                    )
+                if absence_divisor_method == "calendar_days":
+                    divisor = Decimal((period.period_end - period.period_start).days + 1)
+                elif absence_divisor_method == "fixed_30":
+                    divisor = Decimal("30")
+                elif absence_divisor_method == "scheduled_workdays":
+                    divisor = Decimal(_scheduled_days(period.period_start, period.period_end, rest_weekdays))
+                else:
+                    raise ValueError("absence_deduction_divisor غير صالح")
+                if divisor <= 0 or unpaid_absence_days > divisor:
+                    raise ValueError(f"عدد أيام الغياب غير متوافق مع أساس الاقتطاع للموظف {employee.employee_code}")
+                deduction_amount = (
+                    prorated_by_code[base_code] * unpaid_absence_days / divisor
+                ).quantize(Decimal("0.01"))
+                if deduction_amount:
+                    deduction_label = config.get("absence_deduction_component_name", "اقتطاع الغياب غير المدفوع")
+                    pay_items.append(PayItem(
+                        code=absence_code, label=deduction_label, amount=deduction_amount,
+                        kind="employee_deduction",
+                    ))
+                    line_rows.append((
+                        absence_code, deduction_label, "employee_deduction",
+                        deduction_amount, False, False,
+                    ))
+
+            if not pay_items:
+                raise ValueError(f"لا توجد عناصر أجر مستحقة للموظف {employee.employee_code}")
             result = calculate_payroll(
                 PayrollInput(employee_id=employee.id, period_start=period.period_start,
                              period_end=period.period_end, items=tuple(pay_items)),
@@ -258,6 +355,14 @@ def calculate_payroll_run(
             }
             for field in TOTAL_FIELDS:
                 totals[field] += getattr(result, field)
+            attendance_snapshot = [{
+                "work_date": record.work_date.isoformat(),
+                "status": record.status,
+                "worked_hours": str(record.worked_hours),
+                "overtime_hours": str(record.overtime_hours),
+                "absence_days": str(record.absence_days),
+                "is_paid_absence": record.is_paid_absence,
+            } for record in attendance]
             slip = Payslip(
                 payroll_run_id=run.id, employee_id=employee.id,
                 employee_code_snapshot=employee.employee_code,
@@ -267,19 +372,20 @@ def calculate_payroll_run(
                 rules_code_snapshot=run.rule_snapshot["code"],
                 rules_version_snapshot=run.rule_snapshot["version"],
                 calculation_snapshot=run.rule_snapshot,
+                attendance_snapshot=attendance_snapshot,
                 totals_snapshot=result_snapshot,
             )
             db.add(slip)
             db.flush()
-            for assignment, component in assigned:
+            for code, label, kind, amount, taxable, social in line_rows:
                 db.add(PayslipLine(
                     payslip_id=slip.id,
-                    component_code_snapshot=component.code,
-                    component_name_snapshot=component.name_ar,
-                    kind_snapshot=component.kind,
-                    amount_snapshot=assignment.amount,
-                    taxable_for_irg_snapshot=component.taxable_for_irg,
-                    subject_to_social_security_snapshot=component.subject_to_social_security,
+                    component_code_snapshot=code,
+                    component_name_snapshot=label,
+                    kind_snapshot=kind,
+                    amount_snapshot=amount,
+                    taxable_for_irg_snapshot=taxable,
+                    subject_to_social_security_snapshot=social,
                 ))
         run.status = "calculated"
         run.calculated_at = datetime.now(timezone.utc)
@@ -310,7 +416,7 @@ def list_run_payslips(
             "id", "payroll_run_id", "employee_id", "employee_code_snapshot",
             "employee_name_snapshot", "period_start", "period_end", "currency",
             "rules_code_snapshot", "rules_version_snapshot", "calculation_snapshot",
-            "totals_snapshot",
+            "attendance_snapshot", "totals_snapshot",
         )},
         "lines": [{
             "component_code_snapshot": line.component_code_snapshot,
@@ -341,7 +447,7 @@ def get_payslip(
             "id", "payroll_run_id", "employee_id", "employee_code_snapshot",
             "employee_name_snapshot", "period_start", "period_end", "currency",
             "rules_code_snapshot", "rules_version_snapshot", "calculation_snapshot",
-            "totals_snapshot",
+            "attendance_snapshot", "totals_snapshot",
         )},
         "lines": [{
             "component_code_snapshot": line.component_code_snapshot,
