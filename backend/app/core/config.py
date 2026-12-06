@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     secret_key: str = "development-only-change-this-secret"
     cors_origins: list[str] = ["http://localhost:5173"]
     access_token_expire_minutes: int = 30
+    documents_storage_dir: str = "./private_documents"
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
