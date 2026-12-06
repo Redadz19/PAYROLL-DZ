@@ -27,8 +27,8 @@ def _validate_values(status_value: str, absence_days: Decimal) -> None:
         raise HTTPException(status_code=422, detail="قيمة الغياب يجب أن تكون 0 أو 0.5 أو 1")
     if absence_days > 0 and status_value not in {"absent", "partial_absence"}:
         raise HTTPException(status_code=422, detail="أيام الغياب لا تسجل إلا لحالة غياب كلي أو جزئي")
-    if status_value == "absent" and absence_days == 0:
-        raise HTTPException(status_code=422, detail="يجب تحديد يوم الغياب الكامل أو الجزئي")
+    if status_value == "absent" and absence_days != Decimal("1"):
+        raise HTTPException(status_code=422, detail="حالة الغياب الكامل تتطلب يوماً كاملاً")
     if status_value == "partial_absence" and absence_days != Decimal("0.5"):
         raise HTTPException(status_code=422, detail="الغياب الجزئي يساوي نصف يوم في هذا الإصدار")
 
