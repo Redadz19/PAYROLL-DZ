@@ -595,3 +595,107 @@ def close_payroll_run(
     db.commit()
     db.refresh(run)
     return run
+
+
+def _declaration_run_context(run_id: int, db: Session, current_user: User):
+    run = db.get(PayrollRun, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="تشغيل الأجور غير موجود")
+    period = db.get(PayrollPeriod, run.period_id)
+    _org_access(current_user, period.organization_id)
+    if run.status not in {"approved", "closed"}:
+        raise HTTPException(status_code=409, detail="إعداد التصريحات متاح بعد اعتماد تشغيل الأجور")
+    slips = db.scalars(
+        select(Payslip).where(Payslip.payroll_run_id == run.id)
+        .order_by(Payslip.employee_code_snapshot)
+    ).all()
+    if not slips:
+        raise HTTPException(status_code=409, detail="لا توجد كشوف رواتب في التشغيل المعتمد")
+    return run, period, slips
+
+
+@router.get("/runs/{run_id}/declarations/social-security")
+def get_social_security_declaration(
+    run_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("hr:read")),
+):
+    """Reconciliation worksheet; it is not a statutory CNAS filing form."""
+    run, period, slips = _declaration_run_context(run_id, db, current_user)
+    rows = []
+    totals = {
+        "social_security_base": Decimal("0.00"),
+        "employee_social_contribution": Decimal("0.00"),
+        "employer_social_contribution": Decimal("0.00"),
+    }
+    for slip in slips:
+        snapshot = slip.totals_snapshot or {}
+        row = {
+            "employee_id": slip.employee_id,
+            "employee_code": slip.employee_code_snapshot,
+            "employee_name": slip.employee_name_snapshot,
+            **{key: Decimal(str(snapshot.get(key, "0.00"))) for key in totals},
+        }
+        for key in totals:
+            totals[key] += row[key]
+        rows.append(row)
+    return {
+        "declaration_type": "social_security_reconciliation",
+        "document_status": "preparation",
+        "is_official_filing": False,
+        "payroll_run_id": run.id,
+        "run_sequence": run.sequence,
+        "run_status": run.status,
+        "organization_id": period.organization_id,
+        "period": {"year": period.year, "month": period.month,
+                   "start": period.period_start, "end": period.period_end},
+        "currency": slips[0].currency,
+        "employee_count": len(rows),
+        "totals": totals,
+        "employees": rows,
+        "notes": ["تقرير مطابقة مستخرج من كشوف الرواتب المعتمدة؛ لا يمثل تصريحاً رسمياً جاهزاً للإيداع."],
+    }
+
+
+@router.get("/runs/{run_id}/declarations/income-tax")
+def get_income_tax_declaration(
+    run_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("hr:read")),
+):
+    """IRG withholding reconciliation; legal filing layout remains configurable."""
+    run, period, slips = _declaration_run_context(run_id, db, current_user)
+    rows = []
+    totals = {
+        "taxable_base": Decimal("0.00"),
+        "income_tax_before_relief": Decimal("0.00"),
+        "income_tax_relief": Decimal("0.00"),
+        "income_tax": Decimal("0.00"),
+    }
+    for slip in slips:
+        snapshot = slip.totals_snapshot or {}
+        row = {
+            "employee_id": slip.employee_id,
+            "employee_code": slip.employee_code_snapshot,
+            "employee_name": slip.employee_name_snapshot,
+            **{key: Decimal(str(snapshot.get(key, "0.00"))) for key in totals},
+        }
+        for key in totals:
+            totals[key] += row[key]
+        rows.append(row)
+    return {
+        "declaration_type": "income_tax_withholding_reconciliation",
+        "document_status": "preparation",
+        "is_official_filing": False,
+        "payroll_run_id": run.id,
+        "run_sequence": run.sequence,
+        "run_status": run.status,
+        "organization_id": period.organization_id,
+        "period": {"year": period.year, "month": period.month,
+                   "start": period.period_start, "end": period.period_end},
+        "currency": slips[0].currency,
+        "employee_count": len(rows),
+        "totals": totals,
+        "employees": rows,
+        "notes": ["تقرير مطابقة اقتطاع الضريبة على الدخل الإجمالي من كشوف الرواتب؛ يجب مطابقته مع متطلبات الإدارة الجبائية قبل الإيداع."],
+    }
