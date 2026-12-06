@@ -1,9 +1,14 @@
 """Monthly payroll periods, runs and immutable payslip snapshots."""
 import calendar
+import csv
+import io
+import json
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import StreamingResponse
+from openpyxl import Workbook
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
@@ -703,3 +708,147 @@ def get_income_tax_declaration(
         "employees": rows,
         "notes": ["تقرير مطابقة اقتطاع الضريبة على الدخل الإجمالي من كشوف الرواتب؛ يجب مطابقته مع متطلبات الإدارة الجبائية قبل الإيداع."],
     }
+
+
+
+DECLARATION_EXPORTS = {
+    "social-security": {
+        "title": "مطابقة اشتراكات الضمان الاجتماعي",
+        "endpoint": get_social_security_declaration,
+        "fields": [
+            ("employee_code", "رقم الموظف"),
+            ("employee_name", "اسم الموظف"),
+            ("social_security_base", "وعاء الضمان الاجتماعي"),
+            ("employee_social_contribution", "حصة العامل"),
+            ("employer_social_contribution", "حصة المستخدم"),
+        ],
+        "totals": [
+            ("social_security_base", "مجموع وعاء الضمان الاجتماعي"),
+            ("employee_social_contribution", "مجموع حصة العامل"),
+            ("employer_social_contribution", "مجموع حصة المستخدم"),
+        ],
+    },
+    "income-tax": {
+        "title": "مطابقة اقتطاعات الضريبة على الدخل الإجمالي",
+        "endpoint": get_income_tax_declaration,
+        "fields": [
+            ("employee_code", "رقم الموظف"),
+            ("employee_name", "اسم الموظف"),
+            ("taxable_base", "الوعاء الضريبي"),
+            ("income_tax_before_relief", "الضريبة قبل التخفيض"),
+            ("income_tax_relief", "التخفيض"),
+            ("income_tax", "الضريبة المقتطعة"),
+        ],
+        "totals": [
+            ("taxable_base", "مجموع الوعاء الضريبي"),
+            ("income_tax_before_relief", "مجموع الضريبة قبل التخفيض"),
+            ("income_tax_relief", "مجموع التخفيضات"),
+            ("income_tax", "مجموع الضريبة المقتطعة"),
+        ],
+    },
+}
+
+
+def _declaration_export_cell(value):
+    if value is None:
+        return ""
+    if isinstance(value, Decimal):
+        return format(value, "f")
+    text = str(value)
+    if text.startswith(("=", "+", "-", "@")):
+        return "'" + text
+    return text
+
+
+@router.get("/runs/{run_id}/declarations/{declaration_type}/export")
+def export_payroll_declaration(
+    run_id: int,
+    declaration_type: str,
+    format: str = "xlsx",
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("hr:read")),
+):
+    """Export a review worksheet from the approved run snapshot; never an official filing form."""
+    definition = DECLARATION_EXPORTS.get(declaration_type)
+    if definition is None:
+        raise HTTPException(status_code=404, detail="نوع التصريح غير معروف")
+    export_format = format.lower().strip()
+    if export_format not in {"csv", "xlsx"}:
+        raise HTTPException(status_code=422, detail="صيغة التصدير يجب أن تكون csv أو xlsx")
+
+    report = definition["endpoint"](run_id, db, current_user)
+    rows = report["employees"]
+    fields = definition["fields"]
+    period = report["period"]
+    period_label = f'{period["year"]}-{period["month"]:02d}'
+    base_name = f"payroll-{declaration_type}-{period_label}-run-{run_id}"
+
+    if export_format == "csv":
+        output = io.StringIO(newline="")
+        writer = csv.writer(output, delimiter=";", lineterminator="\r\n")
+        writer.writerow(["PAYROLL-DZ", definition["title"]])
+        writer.writerow(["الفترة", period_label, "رقم التشغيل", run_id, "الحالة", "تحضيري - غير رسمي"])
+        writer.writerow([])
+        writer.writerow([label for _, label in fields])
+        for row in rows:
+            writer.writerow([_declaration_export_cell(row.get(key)) for key, _ in fields])
+        writer.writerow([])
+        writer.writerow(["الإجماليات"])
+        for key, label in definition["totals"]:
+            writer.writerow([label, _declaration_export_cell(report["totals"].get(key))])
+        writer.writerow(["عدد الموظفين", report["employee_count"]])
+        payload = output.getvalue().encode("utf-8-sig")
+        media_type = "text/csv; charset=utf-8"
+        filename = f"{base_name}.csv"
+    else:
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = "Declaration"
+        sheet.sheet_view.rightToLeft = True
+        sheet.freeze_panes = "A5"
+        sheet.append(["PAYROLL-DZ", definition["title"]])
+        sheet.append(["الفترة", period_label, "رقم التشغيل", run_id, "الحالة", "تحضيري - غير رسمي"])
+        sheet.append([])
+        sheet.append([label for _, label in fields])
+        for row in rows:
+            sheet.append([_declaration_export_cell(row.get(key)) for key, _ in fields])
+        sheet.append([])
+        sheet.append(["الإجماليات"])
+        for key, label in definition["totals"]:
+            sheet.append([label, _declaration_export_cell(report["totals"].get(key))])
+        sheet.append(["عدد الموظفين", report["employee_count"]])
+        for column in sheet.columns:
+            values = [len(str(cell.value or "")) for cell in column]
+            width = min(max(max(values, default=10) + 3, 14), 42)
+            sheet.column_dimensions[column[0].column_letter].width = width
+        sheet.auto_filter.ref = f"A4:{sheet.cell(row=4, column=len(fields)).column_letter}{3 + len(rows)}"
+        stream = io.BytesIO()
+        workbook.save(stream)
+        payload = stream.getvalue()
+        media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        filename = f"{base_name}.xlsx"
+
+    run = db.get(PayrollRun, run_id)
+    period_record = db.get(PayrollPeriod, run.period_id)
+    db.add(AuditLog(
+        user_id=current_user.id,
+        organization_id=period_record.organization_id,
+        action="export",
+        entity_type="payroll_declaration",
+        entity_id=str(run_id),
+        details=json.dumps({
+            "declaration_type": declaration_type,
+            "format": export_format,
+            "employee_count": report["employee_count"],
+            "period": period_label,
+            "rule_set_id": run.rule_snapshot.get("rule_set_id"),
+            "rule_version": run.rule_snapshot.get("version"),
+            "official_filing": False,
+        }, ensure_ascii=False),
+    ))
+    db.commit()
+    return StreamingResponse(
+        iter([payload]),
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
