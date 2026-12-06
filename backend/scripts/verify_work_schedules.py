@@ -25,6 +25,10 @@ with SessionLocal() as db:
         organization_id=org_a.id, employee_code="SCH-A-001",
         first_name_ar="أحمد", last_name_ar="دوام",
     )
+    employee_a2 = Employee(
+        organization_id=org_a.id, employee_code="SCH-A-002",
+        first_name_ar="مريم", last_name_ar="دوام",
+    )
     employee_b = Employee(
         organization_id=org_b.id, employee_code="SCH-B-001",
         first_name_ar="سليم", last_name_ar="دوام",
@@ -40,7 +44,7 @@ with SessionLocal() as db:
     read_perm = Permission(code="hr:read", description="Read HR")
     write_perm = Permission(code="hr:write", description="Write HR")
     role = Role(code="schedule_test_role", name_ar="إدارة الدوام")
-    db.add_all([employee_a, employee_b, admin, reader, read_perm, write_perm, role])
+    db.add_all([employee_a, employee_a2, employee_b, admin, reader, read_perm, write_perm, role])
     db.flush()
     db.add_all([
         RolePermission(role_id=role.id, permission_id=read_perm.id),
@@ -48,7 +52,7 @@ with SessionLocal() as db:
         UserRole(user_id=reader.id, role_id=role.id),
     ])
     org_a_id, org_b_id = org_a.id, org_b.id
-    employee_a_id, employee_b_id = employee_a.id, employee_b.id
+    employee_a_id, employee_a2_id, employee_b_id = employee_a.id, employee_a2.id, employee_b.id
     db.commit()
 
 with TestClient(app) as client:
@@ -130,7 +134,7 @@ with TestClient(app) as client:
 
 
     employee_specific = client.post("/api/v1/work-schedules", headers=admin_headers, json={
-        "organization_id": org_a_id, "employee_id": employee_b_id, "weekday": 0,
+        "organization_id": org_a_id, "employee_id": employee_a2_id, "weekday": 0,
         "start_time": "09:00:00", "end_time": "17:00:00",
         "break_minutes": 30, "grace_period_minutes": 5,
         "effective_from": "2026-01-01", "effective_to": None,
@@ -145,7 +149,7 @@ with TestClient(app) as client:
     assert forbidden_update.status_code == 403, forbidden_update.text
     overlapping_update = client.patch(
         f"/api/v1/work-schedules/{schedule_id}", headers=admin_headers,
-        json={"employee_id": employee_b_id},
+        json={"employee_id": employee_a2_id},
     )
     assert overlapping_update.status_code == 409, overlapping_update.text
     invalid_update = client.patch(
