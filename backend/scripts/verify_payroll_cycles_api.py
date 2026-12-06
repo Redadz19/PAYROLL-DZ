@@ -528,11 +528,11 @@ with TestClient(app) as client:
     assert december_slips.status_code == 200, december_slips.text
     december_totals = december_slips.json()[0]["totals_snapshot"]
     assert december_totals["gross_earnings"] == "42000.00"
-    assert december_totals["social_security_base"] == "0.00"
-    assert december_totals["employee_social_contribution"] == "0.00"
-    assert december_totals["employer_social_contribution"] == "0.00"
-    assert december_totals["taxable_base"] == "0.00"
-    assert december_totals["income_tax"] == "0.00"
+    assert Decimal(str(december_totals["social_security_base"])) == Decimal("0.00")
+    assert Decimal(str(december_totals["employee_social_contribution"])) == Decimal("0.00")
+    assert Decimal(str(december_totals["employer_social_contribution"])) == Decimal("0.00")
+    assert Decimal(str(december_totals["taxable_base"])) == Decimal("0.00")
+    assert Decimal(str(december_totals["income_tax"])) == Decimal("0.00")
     assert client.post(
         f"/api/v1/payroll/runs/{december_run_id}/approve", headers=admin_headers
     ).status_code == 200
