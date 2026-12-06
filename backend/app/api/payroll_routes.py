@@ -2,13 +2,13 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.auth_dependencies import get_current_active_user, require_permissions
-from app.db.models import AuditLog, Organization, PayrollRuleSetRecord, User
+from app.db.models import AuditLog, Employee, EmployeePayComponent, Organization, PayComponent, PayrollRuleSetRecord, User
 from app.db.session import get_db
-from app.schemas.payroll import PayrollRuleSetCreate, PayrollRuleSetRead, PayrollRuleValidation
+from app.schemas.payroll import (\n    EmployeePayComponentCreate, EmployeePayComponentRead, PayComponentCreate,\n    PayComponentRead, PayrollRuleSetCreate, PayrollRuleSetRead, PayrollRuleValidation,\n)
 from app.services.payroll_engine import PayrollRuleSet, TaxBracket
 
 router = APIRouter(prefix="/payroll/rules", tags=["payroll-rules"])
@@ -197,3 +197,170 @@ def validate_payroll_rule_set(
     db.commit()
     db.refresh(record)
     return record
+
+
+
+def _ensure_org_access(current_user: User, organization_id: int) -> None:
+    if not current_user.is_superuser and current_user.organization_id != organization_id:
+        raise HTTPException(status_code=403, detail="لا يمكنك الوصول إلى بيانات مؤسسة أخرى")
+
+
+@router.post("/components", response_model=PayComponentRead, status_code=status.HTTP_201_CREATED)
+def create_pay_component(
+    payload: PayComponentCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("hr:write")),
+):
+    organization = db.get(Organization, payload.organization_id)
+    if organization is None:
+        raise HTTPException(status_code=404, detail="المؤسسة غير موجودة")
+    _ensure_org_access(current_user, organization.id)
+    component = PayComponent(**payload.model_dump())
+    db.add(component)
+    db.flush()
+    db.add(AuditLog(
+        user_id=current_user.id,
+        organization_id=organization.id,
+        action="create",
+        entity_type="pay_component",
+        entity_id=str(component.id),
+        details=f"إنشاء عنصر أجر {component.code} من النوع {component.kind}",
+    ))
+    try:
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        if "UNIQUE constraint failed" in str(exc) or "uq_pay_component_org_code" in str(exc):
+            raise HTTPException(status_code=409, detail="رمز عنصر الأجر مستخدم داخل المؤسسة") from exc
+        raise
+    db.refresh(component)
+    return component
+
+
+@router.get("/components", response_model=list[PayComponentRead])
+def list_pay_components(
+    organization_id: int,
+    include_inactive: bool = False,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("hr:read")),
+):
+    _ensure_org_access(current_user, organization_id)
+    query = select(PayComponent).where(PayComponent.organization_id == organization_id)
+    if not include_inactive:
+        query = query.where(PayComponent.is_active.is_(True))
+    return db.scalars(query.order_by(PayComponent.code).limit(500)).all()
+
+
+@router.patch("/components/{component_id}/archive", response_model=PayComponentRead)
+def archive_pay_component(
+    component_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("hr:write")),
+):
+    component = db.get(PayComponent, component_id)
+    if component is None:
+        raise HTTPException(status_code=404, detail="عنصر الأجر غير موجود")
+    _ensure_org_access(current_user, component.organization_id)
+    component.is_active = False
+    db.add(AuditLog(
+        user_id=current_user.id,
+        organization_id=component.organization_id,
+        action="archive",
+        entity_type="pay_component",
+        entity_id=str(component.id),
+        details=f"أرشفة عنصر الأجر {component.code}",
+    ))
+    db.commit()
+    db.refresh(component)
+    return component
+
+
+@router.post(
+    "/employees/{employee_id}/components",
+    response_model=EmployeePayComponentRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def assign_employee_pay_component(
+    employee_id: int,
+    payload: EmployeePayComponentCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("hr:write")),
+):
+    employee = db.get(Employee, employee_id)
+    if employee is None:
+        raise HTTPException(status_code=404, detail="الموظف غير موجود")
+    _ensure_org_access(current_user, employee.organization_id)
+
+    component = db.get(PayComponent, payload.pay_component_id)
+    if component is None or component.organization_id != employee.organization_id:
+        raise HTTPException(status_code=404, detail="عنصر الأجر غير موجود ضمن مؤسسة الموظف")
+    if not component.is_active:
+        raise HTTPException(status_code=409, detail="لا يمكن إسناد عنصر أجر مؤرشف")
+
+    overlap_query = select(EmployeePayComponent).where(
+        EmployeePayComponent.employee_id == employee_id,
+        EmployeePayComponent.pay_component_id == component.id,
+        or_(
+            EmployeePayComponent.effective_to.is_(None),
+            EmployeePayComponent.effective_to >= payload.effective_from,
+        ),
+    )
+    if payload.effective_to is not None:
+        overlap_query = overlap_query.where(
+            EmployeePayComponent.effective_from <= payload.effective_to
+        )
+    if db.scalar(overlap_query.limit(1)) is not None:
+        raise HTTPException(status_code=409, detail="تتداخل فترة عنصر الأجر مع إسناد سابق للموظف")
+
+    assignment = EmployeePayComponent(
+        employee_id=employee_id,
+        **payload.model_dump(),
+    )
+    db.add(assignment)
+    db.flush()
+    db.add(AuditLog(
+        user_id=current_user.id,
+        organization_id=employee.organization_id,
+        action="assign",
+        entity_type="employee_pay_component",
+        entity_id=str(assignment.id),
+        details=f"إسناد عنصر الأجر {component.code} للموظف {employee.employee_code}",
+    ))
+    db.commit()
+    db.refresh(assignment)
+    return assignment
+
+
+@router.get(
+    "/employees/{employee_id}/components",
+    response_model=list[EmployeePayComponentRead],
+)
+def list_employee_pay_components(
+    employee_id: int,
+    on_date: str | None = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("hr:read")),
+):
+    from datetime import date as date_type
+    employee = db.get(Employee, employee_id)
+    if employee is None:
+        raise HTTPException(status_code=404, detail="الموظف غير موجود")
+    _ensure_org_access(current_user, employee.organization_id)
+    query = select(EmployeePayComponent).where(
+        EmployeePayComponent.employee_id == employee_id
+    )
+    if on_date is not None:
+        try:
+            target_date = date_type.fromisoformat(on_date)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail="صيغة التاريخ يجب أن تكون YYYY-MM-DD") from exc
+        query = query.where(
+            EmployeePayComponent.effective_from <= target_date,
+            or_(
+                EmployeePayComponent.effective_to.is_(None),
+                EmployeePayComponent.effective_to >= target_date,
+            ),
+        )
+    return db.scalars(
+        query.order_by(EmployeePayComponent.effective_from.desc()).limit(500)
+    ).all()
