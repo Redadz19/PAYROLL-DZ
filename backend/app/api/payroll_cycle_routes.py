@@ -1,7 +1,7 @@
 """Monthly payroll periods, runs and immutable payslip snapshots."""
 import calendar
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import delete, func, select
@@ -290,7 +290,7 @@ def calculate_payroll_run(
                     overlap_start, overlap_end, period.period_start, period.period_end,
                     proration_method, rest_weekdays,
                 )
-                amount = (assignment.amount * factor).quantize(Decimal("0.01"))
+                amount = (assignment.amount * factor).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
                 if amount == 0:
                     continue
                 pay_items.append(PayItem(
@@ -335,7 +335,7 @@ def calculate_payroll_run(
                     raise ValueError(f"عدد أيام الغياب غير متوافق مع أساس الاقتطاع للموظف {employee.employee_code}")
                 deduction_amount = (
                     prorated_by_code[base_code] * unpaid_absence_days / divisor
-                ).quantize(Decimal("0.01"))
+                ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
                 if deduction_amount:
                     deduction_label = config.get("absence_deduction_component_name", "اقتطاع الغياب غير المدفوع")
                     pay_items.append(PayItem(
@@ -393,7 +393,7 @@ def calculate_payroll_run(
                 ))
         run.status = "calculated"
         run.calculated_at = datetime.now(timezone.utc)
-        run.totals_snapshot = {key: str(value.quantize(Decimal("0.01"))) for key, value in totals.items()}
+        run.totals_snapshot = {key: str(value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)) for key, value in totals.items()}
         _audit(db, current_user, period.organization_id, "calculate", "payroll_run", run.id, f"حساب {len(employees)} كشف راتب مع حفظ نسخة القواعد والعناصر")
         db.commit()
     except (ValueError, KeyError, TypeError) as exc:
