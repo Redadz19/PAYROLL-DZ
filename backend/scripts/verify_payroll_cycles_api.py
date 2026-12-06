@@ -480,14 +480,23 @@ with TestClient(app) as client:
 
     # A payroll version with both statutory modules disabled must preserve gross pay and skip both declaration worksheets.
     no_statutory_rule = client.post(
-        f"/api/v1/payroll/rules/{overtime_rule_id}/clone-modules",
+        "/api/v1/payroll/rules",
         headers=admin_headers,
         json={
-            "version": "1.1",
+            "code": "CYCLE-STATUTORY-OFF",
+            "version": "1.0",
+            "name_ar": "قواعد اختبارية دون ضمان أو IRG",
             "effective_from": "2026-12-01",
             "effective_to": "2026-12-31",
-            "enable_social_security": False,
-            "enable_income_tax": False,
+            "currency": "DZD",
+            "calculation_config": {
+                "enable_social_security": False,
+                "enable_income_tax": False,
+            },
+            "legal_sources": [{
+                "title": "TEST ONLY", "issuing_authority": "TEST",
+                "legal_reference": "TEST", "effective_date": "2026-12-01",
+            }],
         },
     )
     assert no_statutory_rule.status_code == 201, no_statutory_rule.text
