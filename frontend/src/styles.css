@@ -40,3 +40,61 @@
 .career-event-top b{font-size:14px;color:#263548}.career-event-top time{font-size:12px;color:#2865bd;white-space:nowrap}
 .career-event-details{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:9px;color:#718096;font-size:12px}
 @media(max-width:700px){.career-filters{align-items:stretch;flex-direction:column}.career-form{grid-template-columns:1fr}.career-reason,.career-form-head,.career-actions{grid-column:1}.career-event-top{align-items:flex-start;flex-direction:column;gap:5px}}
+
+
+/* Payroll cycles and attendance */
+.secondary-action,.primary-action,.danger-action{display:inline-flex;align-items:center;justify-content:center;gap:7px;border-radius:8px;padding:9px 13px;font:inherit;font-size:11px;cursor:pointer}
+.secondary-action{border:1px solid #dfe7ed;background:#fff;color:#536a7e}
+.primary-action{border:1px solid #159c8f;background:#159c8f;color:#fff}
+.danger-action{border:1px solid #d95e57;background:#d95e57;color:#fff}
+.secondary-action:disabled,.primary-action:disabled,.danger-action:disabled{opacity:.55;cursor:not-allowed}
+.payroll-page,.attendance-page{display:grid;gap:16px}
+.payroll-alert{padding:11px 14px;border-radius:8px;font-size:11px;line-height:1.8}
+.payroll-alert.error{background:#fff1f0;border:1px solid #f2d3d0;color:#b3453e}
+.payroll-alert.success{background:#edf8f4;border:1px solid #cde9df;color:#187c68}
+.payroll-panel{background:#fff;border:1px solid #e8edf2;border-radius:11px;padding:17px 19px;box-shadow:0 3px 12px #1d35570a;min-width:0}
+.payroll-panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:14px;border-bottom:1px solid #eef2f5;margin-bottom:14px}
+.payroll-panel-head>div{display:flex;align-items:center;gap:11px;color:#159c8f}
+.payroll-panel-head>div>svg{width:21px}
+.payroll-panel-head span{display:grid;gap:4px}
+.payroll-panel-head b{font-size:12px;color:#2b4055}
+.payroll-panel-head small{font-size:10px;color:#92a0ad}
+.payroll-controls,.create-period-form,.runs-list,.attendance-filters{display:flex;align-items:end;gap:10px;flex-wrap:wrap}
+.payroll-controls label,.create-period-form label,.runs-list label,.attendance-filters label{display:grid;gap:6px;min-width:150px;flex:1;font-size:10px;color:#6c7f90}
+.payroll-controls select,.create-period-form input,.create-period-form select,.runs-list select,.attendance-filters input,.attendance-form input,.attendance-form select{height:37px;border:1px solid #e1e8ee;border-radius:7px;padding:0 10px;background:#fff;color:#3c5368;font:inherit;font-size:11px;min-width:0}
+.create-period-form{background:#f8fafc;border:1px solid #edf1f4;border-radius:9px;padding:12px;margin-top:13px}
+.create-period-form>b{font-size:11px;color:#41576b;align-self:center;margin-left:6px}
+.create-period-form .rule-select{min-width:240px}
+.runs-list{margin-top:14px;align-items:end}
+.runs-list label{max-width:360px}
+.run-actions{display:flex;gap:8px;flex-wrap:wrap}
+.state-open,.state-closed{font-size:9px;border-radius:20px;padding:5px 9px;white-space:nowrap}
+.state-open{background:#eaf7f2;color:#16856f}
+.state-closed{background:#fff3e8;color:#b87937}
+.payroll-summary-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-bottom:18px}
+.payroll-summary-grid>div{background:#f7fafc;border:1px solid #edf1f4;border-radius:8px;padding:12px;min-width:0}
+.payroll-summary-grid small,.payroll-summary-grid b{display:block}
+.payroll-summary-grid small{font-size:9px;color:#8797a5}
+.payroll-summary-grid b{font:700 14px Arial;color:#263f54;margin-top:8px;overflow-wrap:anywhere}
+.slips-head{margin:17px 0 12px;padding-bottom:11px}
+.payroll-table-wrap{width:100%;overflow:auto;border:1px solid #edf1f4;border-radius:8px}
+.payroll-table{width:100%;border-collapse:collapse;white-space:nowrap;text-align:right}
+.payroll-table th{background:#f8fafc;color:#7d8e9d;font-size:10px;font-weight:600;padding:12px}
+.payroll-table td{border-top:1px solid #eef2f5;color:#607487;font-size:10px;padding:12px}
+.payroll-table td b,.payroll-table td small{display:block}
+.payroll-table td b{color:#344b60;font-size:11px}
+.payroll-table td small{color:#9ba8b4;font-size:9px;margin-top:4px}
+.payroll-table .net-value{font-weight:700;color:#168b7e}
+.payroll-table .table-empty{text-align:center;color:#97a5b1;padding:30px}
+.payroll-loading{display:flex;align-items:center;justify-content:center;gap:9px;padding:18px;color:#7e91a2;font-size:11px}
+.attendance-form{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.attendance-form>label{display:grid;gap:6px;font-size:10px;color:#6c7f90;min-width:0}
+.attendance-form .paid-check{display:flex;align-items:center;gap:8px;align-self:end;padding:10px 0}
+.attendance-form .paid-check input{width:15px;height:15px}
+.attendance-form .attendance-notes{grid-column:1/-1}
+.attendance-actions{grid-column:1/-1;display:flex;justify-content:flex-end}
+.attendance-filters{margin:0 0 12px}
+.attendance-filters label{max-width:220px}
+@media(max-width:900px){.payroll-summary-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.attendance-form{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.payroll-panel{padding:13px}.payroll-summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.create-period-form{align-items:stretch}.create-period-form>b{width:100%}.create-period-form label{min-width:100px}.attendance-form{grid-template-columns:1fr}.attendance-form .attendance-notes,.attendance-actions{grid-column:1}.payroll-panel-head{align-items:flex-start}.runs-list{align-items:stretch}.run-actions{width:100%}}
+@media print{.sidebar,header,.page-heading button,.payroll-controls,.create-period-form,.runs-list,.payroll-alert,.slips-head button{display:none!important}.shell main{width:100%}.content{padding:0}.payroll-panel{border:0;box-shadow:none}.payroll-table{white-space:normal}.payroll-table th,.payroll-table td{font-size:9pt}}
