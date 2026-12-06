@@ -311,6 +311,19 @@ with TestClient(app) as client:
         headers=admin_headers,
     )
     assert september.status_code == 201, september.text
+    leave_preview = client.get(
+        f"/api/v1/payroll/employees/{employee_two_id}/preview",
+        params={
+            "rule_set_id": proration_rule_id,
+            "period_start": "2026-09-01",
+            "period_end": "2026-09-30",
+        },
+        headers=admin_headers,
+    )
+    assert leave_preview.status_code == 200, leave_preview.text
+    assert str(leave_preview.json()["other_employee_deductions"]) == "1000.00"
+    assert any(item["component_code"] == "ABSENCE" for item in leave_preview.json()["items"])
+
     preview = client.get(
         f"/api/v1/payroll/employees/{employee_three_id}/preview",
         params={
