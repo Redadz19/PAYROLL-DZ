@@ -11,7 +11,7 @@ from app.db.models import AttendanceRecord, AuditLog, Employee, EmployeePayCompo
 from app.db.session import get_db
 from app.schemas.payroll import (
     EmployeePayComponentCreate, EmployeePayComponentRead, PayComponentCreate,
-    PayComponentRead, PayrollPreviewRead, PayrollRuleSetCreate, PayrollRuleSetRead, PayrollRuleValidation,
+    PayComponentRead, PayrollPreviewRead, PayrollRuleSetCreate, PayrollRuleSetRead, PayrollRuleSetModuleClone, PayrollRuleValidation,
 )
 from app.services.payroll_engine import PayrollInput, PayrollRuleSet, PayItem, TaxBracket, calculate_payroll
 
@@ -240,6 +240,63 @@ def get_payroll_rule_set(
         raise HTTPException(status_code=403, detail="لا يمكنك الوصول إلى قواعد مؤسسة أخرى")
     if record.status != "validated" and not current_user.is_superuser:
         raise HTTPException(status_code=404, detail="مجموعة قواعد الأجور غير موجودة")
+    return record
+
+
+@router.post("/rules/{rule_set_id}/clone-modules", response_model=PayrollRuleSetRead, status_code=status.HTTP_201_CREATED)
+def clone_payroll_rule_modules(
+    rule_set_id: int,
+    payload: PayrollRuleSetModuleClone,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("hr:write")),
+):
+    source = db.get(PayrollRuleSetRecord, rule_set_id)
+    if source is None or source.status != "validated":
+        raise HTTPException(status_code=404, detail="يمكن نسخ إصدار قواعد معتمد فقط")
+    if not current_user.is_superuser and source.organization_id not in (None, current_user.organization_id):
+        raise HTTPException(status_code=403, detail="لا يمكنك نسخ قواعد مؤسسة أخرى")
+    if payload.effective_from < source.effective_from or (
+        source.effective_to is not None and
+        (payload.effective_to is None or payload.effective_to > source.effective_to)
+    ):
+        raise HTTPException(status_code=422, detail="يجب أن تقع فترة الإصدار الجديد داخل فترة سريان الإصدار المصدر")
+    config = dict(source.calculation_config or {})
+    config["enable_social_security"] = payload.enable_social_security
+    config["enable_income_tax"] = payload.enable_income_tax
+    try:
+        _validate_cycle_config(config)
+        _build_engine_rules(config, source.code, payload.version, payload.effective_from, payload.effective_to)
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail=f"إعدادات الوحدات غير صالحة: {exc}") from exc
+    record = PayrollRuleSetRecord(
+        organization_id=source.organization_id,
+        code=source.code,
+        version=payload.version,
+        name_ar=source.name_ar,
+        effective_from=payload.effective_from,
+        effective_to=payload.effective_to,
+        currency=source.currency,
+        calculation_config=config,
+        legal_sources=list(source.legal_sources or []),
+        status="draft",
+        created_by_user_id=current_user.id,
+    )
+    db.add(record)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="إصدار مجموعة القواعد موجود مسبقاً") from exc
+    db.add(AuditLog(
+        user_id=current_user.id,
+        organization_id=source.organization_id,
+        action="clone_modules",
+        entity_type="payroll_rule_set",
+        entity_id=str(record.id),
+        details=f"نسخ إصدار {source.version} إلى {payload.version} مع الضمان الاجتماعي={'مفعل' if payload.enable_social_security else 'معطل'} وIRG={'مفعل' if payload.enable_income_tax else 'معطل'}",
+    ))
+    db.commit()
+    db.refresh(record)
     return record
 
 
