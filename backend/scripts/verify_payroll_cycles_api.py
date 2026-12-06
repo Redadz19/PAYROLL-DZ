@@ -481,7 +481,7 @@ with TestClient(app) as client:
     assert social_csv.status_code == 200, social_csv.text
     assert "text/csv" in social_csv.headers["content-type"]
     assert "رقم الموظف" in social_csv.content.decode("utf-8-sig")
-    assert "موظف دورة" in social_csv.content.decode("utf-8-sig")
+    assert "CYCLE-001" in social_csv.content.decode("utf-8-sig")
 
     tax_xlsx = client.get(
         f"/api/v1/payroll/runs/{september_run_id}/declarations/income-tax/export?format=xlsx",
