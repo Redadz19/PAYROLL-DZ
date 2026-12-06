@@ -57,6 +57,12 @@ jobs:
           DATABASE_URL: sqlite:///./ci_payroll_cycles.db
           SECRET_KEY: ci-test-secret-key-with-at-least-32-characters
         run: python scripts/verify_payroll_cycles_api.py
+      - name: Verify employee document upload and access
+        env:
+          APP_ENV: test
+          DATABASE_URL: sqlite:///./ci_employee_documents.db
+          SECRET_KEY: ci-test-secret-key-with-at-least-32-characters
+        run: python scripts/verify_employee_documents.py
       - name: Verify work calendar exceptions and scheduled workdays
         env:
           APP_ENV: test
