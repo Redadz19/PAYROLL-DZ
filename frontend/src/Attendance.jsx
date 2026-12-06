@@ -68,7 +68,7 @@ export default function Attendance({ token, profile, apiRequest }) {
     Promise.all([
       apiRequest(`/hr/employees?organization_id=${organizationId}&limit=500`,token),
       apiRequest(`/attendance/records?organization_id=${organizationId}&date_from=${dateFrom}&date_to=${dateTo}`,token)
-    ]).then(([staff,rows])=>{setEmployees(staff);setRecords(rows);setForm(f=>({...f,employee_id:f.employee_id||String(staff[0]?.id||"")}));})
+    ]).then(([staff,rows])=>{setEmployees(staff);setRecords(rows);setForm(f=>({...f,employee_id:f.employee_id||String(staff[0]?.id||"")}));setLeaveForm(f=>({...f,employee_id:String(staff[0]?.id||"")}));})
       .catch(e=>setError(e.message));
   },[organizationId,dateFrom,dateTo]);
 
