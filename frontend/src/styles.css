@@ -172,3 +172,18 @@
   font-size: 12px;
   line-height: 1.5;
 }
+
+
+.declaration-toolbar{display:flex;align-items:end;gap:10px;flex-wrap:wrap;margin:16px 0}
+.declaration-toolbar label{display:grid;gap:6px;min-width:220px;font-size:11px;color:#63758a}
+.declaration-toolbar select{height:38px;border:1px solid #dce5ed;border-radius:8px;background:#fff;padding:0 10px;color:#24364a;font:inherit}
+.declaration-preview{margin-top:16px;border:1px solid #e4ebf1;border-radius:10px;overflow:hidden}
+.declaration-meta{display:flex;gap:14px;align-items:center;flex-wrap:wrap;padding:13px 15px;background:#f7fafc;color:#64778a;font-size:11px}
+.declaration-meta b{color:#24364a;font-size:13px}
+.declaration-total-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;padding:14px}
+.declaration-total-grid>div{background:#f4f8fb;border:1px solid #e7edf3;border-radius:8px;padding:11px}
+.declaration-total-grid small{display:block;color:#7b8b9a;font-size:10px;margin-bottom:7px}
+.declaration-total-grid b{font-size:13px;color:#176f69}
+.declaration-table-wrap{overflow:auto;border-top:1px solid #e7edf3}
+.declaration-table-wrap .payroll-table{min-width:720px}
+@media(max-width:700px){.declaration-toolbar label{width:100%}.declaration-toolbar button{flex:1}}
