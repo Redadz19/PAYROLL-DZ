@@ -1,0 +1,118 @@
+import { useEffect, useState } from "react";
+import { Clock3, Plus, RefreshCw, Save, LoaderCircle, Search } from "lucide-react";
+
+const statuses = [
+  ["present","حاضر"],["absent","غائب"],["partial_absence","غياب نصف يوم"],
+  ["sick_leave","عطلة مرضية"],["annual_leave","عطلة سنوية"],["other_leave","رخصة أخرى"],
+  ["rest_day","يوم راحة"],["holiday","عطلة رسمية"]
+];
+const today = new Date();
+const monthStart = new Date(today.getFullYear(), today.getMonth(), 1).toISOString().slice(0,10);
+const monthEnd = new Date(today.getFullYear(), today.getMonth()+1, 0).toISOString().slice(0,10);
+
+export default function Attendance({ token, profile, apiRequest }) {
+  const [organizations,setOrganizations]=useState([]);
+  const [organizationId,setOrganizationId]=useState(profile.organization_id?String(profile.organization_id):"");
+  const [employees,setEmployees]=useState([]);
+  const [records,setRecords]=useState([]);
+  const [dateFrom,setDateFrom]=useState(monthStart);
+  const [dateTo,setDateTo]=useState(monthEnd);
+  const [form,setForm]=useState({employee_id:"",work_date:today.toISOString().slice(0,10),status:"present",worked_hours:"8",overtime_hours:"0",absence_days:"0",is_paid_absence:true,notes:""});
+  const [busy,setBusy]=useState(false);
+  const [loading,setLoading]=useState(true);
+  const [error,setError]=useState("");
+  const [notice,setNotice]=useState("");
+  const canWrite=profile.is_superuser||profile.permissions?.includes("hr:write");
+
+  async function loadRows(org=organizationId) {
+    if(!org){setRecords([]);return;}
+    const params=new URLSearchParams({organization_id:org,date_from:dateFrom,date_to:dateTo});
+    const rows=await apiRequest(`/attendance/records?${params.toString()}`,token);
+    setRecords(rows);
+  }
+
+  useEffect(()=>{
+    let active=true;
+    (async()=>{
+      setLoading(true);setError("");
+      try {
+        const orgs=await apiRequest("/hr/organizations",token);
+        if(!active)return;
+        setOrganizations(orgs);
+        const chosen=profile.organization_id?String(profile.organization_id):(orgs[0]?String(orgs[0].id):"");
+        setOrganizationId(chosen);
+        if(chosen){
+          const [staff,rows]=await Promise.all([
+            apiRequest(`/hr/employees?organization_id=${chosen}&limit=500`,token),
+            apiRequest(`/attendance/records?organization_id=${chosen}&date_from=${dateFrom}&date_to=${dateTo}`,token)
+          ]);
+          if(active){setEmployees(staff);setRecords(rows);setForm(f=>({...f,employee_id:f.employee_id||String(staff[0]?.id||"")}));}
+        }
+      }catch(e){if(active)setError(e.message);}
+      finally{if(active)setLoading(false);}
+    })();
+    return ()=>{active=false;};
+  },[token,profile.organization_id]);
+
+  useEffect(()=>{
+    if(!organizationId)return;
+    Promise.all([
+      apiRequest(`/hr/employees?organization_id=${organizationId}&limit=500`,token),
+      apiRequest(`/attendance/records?organization_id=${organizationId}&date_from=${dateFrom}&date_to=${dateTo}`,token)
+    ]).then(([staff,rows])=>{setEmployees(staff);setRecords(rows);setForm(f=>({...f,employee_id:f.employee_id||String(staff[0]?.id||"")}));})
+      .catch(e=>setError(e.message));
+  },[organizationId,dateFrom,dateTo]);
+
+  function change(key,value){
+    setForm(old=>{
+      const next={...old,[key]:value};
+      if(key==="status"){
+        if(value==="absent"){next.absence_days="1";next.worked_hours="0";}
+        else if(value==="partial_absence"){next.absence_days="0.5";}
+        else {next.absence_days="0";next.is_paid_absence=true;}
+      }
+      return next;
+    });
+  }
+
+  async function submit(event){
+    event.preventDefault();setBusy(true);setError("");setNotice("");
+    try{
+      await apiRequest("/attendance/records",token,{method:"POST",body:JSON.stringify({
+        ...form,employee_id:Number(form.employee_id),worked_hours:Number(form.worked_hours),
+        overtime_hours:Number(form.overtime_hours),absence_days:Number(form.absence_days)
+      })});
+      setNotice("تم حفظ سجل الحضور.");
+      await loadRows();
+    }catch(e){setError(e.message);}
+    finally{setBusy(false);}
+  }
+
+  return <div className="attendance-page" dir="rtl">
+    <div className="page-heading"><div><small>متابعة الدوام</small><h1>الحضور والغياب</h1><p>تسجيل يومي للحضور والغياب وساعات العمل الإضافية.</p></div><button className="secondary-action" onClick={()=>loadRows().catch(e=>setError(e.message))}><RefreshCw size={16}/> تحديث</button></div>
+    {error&&<div className="payroll-alert error">{error}</div>}{notice&&<div className="payroll-alert success">{notice}</div>}
+    <div className="payroll-panel">
+      <div className="payroll-panel-head"><div><Clock3/><span><b>تسجيل حركة يومية</b><small>الغياب غير المدفوع لا يخصم إلا وفق إعدادات مجموعة قواعد الأجور</small></span></div></div>
+      {canWrite&&<form className="attendance-form" onSubmit={submit}>
+        {profile.is_superuser&&<label>المؤسسة<select value={organizationId} onChange={e=>setOrganizationId(e.target.value)}>{organizations.map(o=><option key={o.id} value={o.id}>{o.legal_name}</option>)}</select></label>}
+        <label>الموظف<select required value={form.employee_id} onChange={e=>change("employee_id",e.target.value)}><option value="">اختر الموظف</option>{employees.map(e=><option key={e.id} value={e.id}>{e.employee_code} · {e.first_name_ar} {e.last_name_ar}</option>)}</select></label>
+        <label>التاريخ<input type="date" required value={form.work_date} onChange={e=>change("work_date",e.target.value)}/></label>
+        <label>الحالة<select value={form.status} onChange={e=>change("status",e.target.value)}>{statuses.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
+        <label>ساعات العمل<input type="number" min="0" max="24" step="0.25" value={form.worked_hours} onChange={e=>change("worked_hours",e.target.value)}/></label>
+        <label>ساعات إضافية<input type="number" min="0" max="24" step="0.25" value={form.overtime_hours} onChange={e=>change("overtime_hours",e.target.value)}/></label>
+        {(form.status==="absent"||form.status==="partial_absence")&&<><label>أيام الغياب<input type="number" min="0" max="1" step="0.5" value={form.absence_days} onChange={e=>change("absence_days",e.target.value)}/></label><label className="paid-check"><input type="checkbox" checked={form.is_paid_absence} onChange={e=>change("is_paid_absence",e.target.checked)}/> غياب مدفوع</label></>}
+        <label className="attendance-notes">ملاحظات<input value={form.notes} onChange={e=>change("notes",e.target.value)} maxLength="500" placeholder="ملاحظات اختيارية"/></label>
+        <div className="attendance-actions"><button className="primary-action" disabled={busy||!form.employee_id}><Save size={16}/> حفظ السجل</button></div>
+      </form>}
+    </div>
+    <div className="payroll-panel">
+      <div className="payroll-panel-head"><div><Search/><span><b>سجلات الفترة</b><small>{records.length} سجل</small></span></div></div>
+      <div className="attendance-filters"><label>من تاريخ<input type="date" value={dateFrom} onChange={e=>setDateFrom(e.target.value)}/></label><label>إلى تاريخ<input type="date" value={dateTo} onChange={e=>setDateTo(e.target.value)}/></label></div>
+      <div className="payroll-table-wrap"><table className="payroll-table"><thead><tr><th>التاريخ</th><th>الموظف</th><th>الحالة</th><th>ساعات العمل</th><th>إضافي</th><th>الغياب</th><th>الاحتساب</th></tr></thead><tbody>
+        {records.map(r=><tr key={r.id}><td>{r.work_date}</td><td>{employees.find(e=>e.id===r.employee_id)?.first_name_ar||r.employee_id}</td><td>{statuses.find(s=>s[0]===r.status)?.[1]||r.status}</td><td>{r.worked_hours}</td><td>{r.overtime_hours}</td><td>{r.absence_days}</td><td><span className={r.is_paid_absence?"state-open":"state-closed"}>{r.absence_days>0?(r.is_paid_absence?"مدفوع":"غير مدفوع"):"—"}</span></td></tr>)}
+        {!records.length&&<tr><td colSpan="7" className="table-empty">{loading?"جارٍ التحميل...":"لا توجد سجلات في هذه الفترة."}</td></tr>}
+      </tbody></table></div>
+    </div>
+    {loading&&<div className="payroll-loading"><LoaderCircle className="spin"/> جارٍ تحميل الحضور...</div>}
+  </div>;
+}
