@@ -18,7 +18,7 @@ depends_on = None
 def upgrade() -> None:
     bind = op.get_bind()
     # Keep this baseline migration stable: newer tables belong in later revisions.
-    tables = [table for table in Base.metadata.sorted_tables if table.name not in {"payroll_rule_sets", "pay_components", "employee_pay_components", "payroll_periods", "payroll_runs", "payslips", "payslip_lines"}]
+    tables = [table for table in Base.metadata.sorted_tables if table.name not in {"payroll_rule_sets", "pay_components", "employee_pay_components", "payroll_periods", "payroll_runs", "payslips", "payslip_lines", "attendance_records"}]
     Base.metadata.create_all(bind=bind, tables=tables, checkfirst=True)
 
 
