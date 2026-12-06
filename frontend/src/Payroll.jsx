@@ -30,6 +30,7 @@ export default function Payroll({ token, profile, apiRequest, apiBase = "" }) {
   const [verificationNote, setVerificationNote] = useState("");
   const [declarationType, setDeclarationType] = useState("social-security");
   const [declarationReport, setDeclarationReport] = useState(null);
+  const [exportHistory, setExportHistory] = useState([]);
 
   const canWrite = profile.is_superuser || profile.permissions?.includes("hr:write");
   const canApprove = profile.is_superuser || profile.permissions?.includes("payroll:approve");
@@ -207,6 +208,16 @@ export default function Payroll({ token, profile, apiRequest, apiBase = "" }) {
     finally { setBusy(false); }
   }
 
+  async function loadExportHistory() {
+    if (!runId) return;
+    setBusy(true); setError("");
+    try {
+      const result = await apiRequest(`/payroll/runs/${runId}/declarations/exports`, token);
+      setExportHistory(result.exports || []);
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  }
+
   async function exportDeclaration(format) {
     if (!runId) return;
     setBusy(true); setError(""); setNotice("");
@@ -312,13 +323,15 @@ export default function Payroll({ token, profile, apiRequest, apiBase = "" }) {
         <button className="secondary-action" onClick={loadDeclaration} disabled={busy || (declarationType==="social-security"?!socialEnabled:!taxEnabled)}><ClipboardList size={15}/> معاينة التقرير</button>
         <button className="secondary-action" onClick={()=>exportDeclaration("csv")} disabled={busy || (declarationType==="social-security"?!socialEnabled:!taxEnabled)}><Download size={15}/> CSV</button>
         <button className="primary-action" onClick={()=>exportDeclaration("xlsx")} disabled={busy || (declarationType==="social-security"?!socialEnabled:!taxEnabled)}><Download size={15}/> Excel</button>
+        <button className="secondary-action" onClick={loadExportHistory} disabled={busy}><RefreshCw size={15}/> سجل التصدير</button>
       </div>
       <p className="payroll-hint">التصدير متاح بعد اعتماد تشغيل الرواتب. كل عملية تصدير تُسجّل في سجل التدقيق مع نوع التقرير والصيغة والإصدار المستخدم.</p>
+      {exportHistory.length>0 && <div className="declaration-history"><b>سجل عمليات التصدير</b><div className="declaration-history-list">{exportHistory.map(item=><div key={item.id}><span>{item.declaration_type==="social-security"?"الضمان الاجتماعي":"IRG"} · {String(item.format||"").toUpperCase()}</span><small>{new Date(item.created_at).toLocaleString("ar-DZ")} · المستخدم #{item.user_id} · {item.employee_count} موظف</small><em>تحضيري / غير رسمي</em></div>)}</div></div>}
       {declarationReport && <div className="declaration-preview">
         <div className="declaration-meta"><b>{declarationType==="social-security"?"مطابقة الضمان الاجتماعي":"مطابقة IRG"}</b><span>{declarationReport.period?.year}-{String(declarationReport.period?.month||"").padStart(2,"0")} · {declarationReport.employee_count} موظف · تشغيل #{declarationReport.run_sequence}</span><span>الحالة: تحضيري / غير رسمي</span></div>
         <div className="declaration-total-grid">{declarationTotals.map(([key,label])=><div key={key}><small>{label}</small><b>{money(declarationReport.totals?.[key],declarationReport.currency||"DZD")}</b></div>)}</div>
         <div className="declaration-table-wrap"><table className="payroll-table"><thead><tr>{declarationFields.map(([key,label])=><th key={key}>{label}</th>)}</tr></thead><tbody>
-          {(declarationReport.employees||[]).map((row,index)=><tr key={row.employee_id||index}>{declarationFields.map(([key])=><td key={key}>{key.includes("employee_")||key==="employee_code"||key==="employee_name"?row[key]:money(row[key],declarationReport.currency||"DZD")}</td>)}</tr>)}
+          {(declarationReport.employees||[]).map((row,index)=><tr key={row.employee_id||index}>{declarationFields.map(([key])=><td key={key}>{key==="employee_code"||key==="employee_name"?row[key]:money(row[key],declarationReport.currency||"DZD")}</td>)}</tr>)}
           {!declarationReport.employees?.length && <tr><td colSpan={declarationFields.length} className="table-empty">لا توجد بيانات في التقرير.</td></tr>}
         </tbody></table></div>
       </div>}
