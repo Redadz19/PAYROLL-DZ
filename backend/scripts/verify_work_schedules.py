@@ -66,7 +66,7 @@ with TestClient(app) as client:
 
     # 2026-12-07 is Monday (weekday 0).
     schedule_payload = {
-        "organization_id": org_a_id, "employee_id": None, "weekday": 0,
+        "organization_id": org_a_id, "employee_id": employee_a_id, "weekday": 0,
         "start_time": "08:00:00", "end_time": "16:00:00",
         "break_minutes": 60, "grace_period_minutes": 10,
         "effective_from": "2026-01-01", "effective_to": None,
