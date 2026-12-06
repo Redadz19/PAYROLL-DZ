@@ -8,7 +8,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.api.auth_dependencies import require_permissions
-from app.api.payroll_routes import _build_engine_rules
+from app.api.payroll_routes import _build_engine_rules, _calculate_overtime_payment, _validate_cycle_config
 from app.db.models import (
     AttendanceRecord, AuditLog, Employee, EmployeePayComponent, LeaveRequest, Organization, PayComponent, WorkCalendarException,
     PayrollPeriod, PayrollRuleSetRecord, PayrollRun, Payslip, PayslipLine,
@@ -240,6 +240,7 @@ def calculate_payroll_run(
         raise HTTPException(status_code=409, detail="لا يمكن إعادة الحساب بعد اعتماد التشغيل أو إقفال الدورة")
     try:
         config = run.rule_snapshot["calculation_config"]
+        _validate_cycle_config(config)
         engine_rules = _build_engine_rules(
             config, run.rule_snapshot["code"], run.rule_snapshot["version"],
             datetime.fromisoformat(run.rule_snapshot["effective_from"]).date(),
@@ -303,6 +304,7 @@ def calculate_payroll_run(
             pay_items = []
             line_rows = []
             prorated_by_code = {}
+            components_by_code = {}
             for assignment, component in assigned:
                 overlap_start = max(assignment.effective_from, period.period_start, employee.hire_date or period.period_start)
                 overlap_end = min(assignment.effective_to or period.period_end, period.period_end)
@@ -323,12 +325,17 @@ def calculate_payroll_run(
                     component.taxable_for_irg, component.subject_to_social_security,
                 ))
                 prorated_by_code[component.code] = prorated_by_code.get(component.code, Decimal("0")) + amount
+                components_by_code[component.code] = component
 
             attendance = db.scalars(select(AttendanceRecord).where(
                 AttendanceRecord.employee_id == employee.id,
                 AttendanceRecord.work_date >= period.period_start,
                 AttendanceRecord.work_date <= period.period_end,
             ).order_by(AttendanceRecord.work_date)).all()
+            overtime_item, overtime_details = _calculate_overtime_payment(config, attendance, prorated_by_code, components_by_code, employee.organization_id, db, absence_code)
+            if overtime_item is not None:
+                pay_items.append(overtime_item)
+                line_rows.append((overtime_item.code, overtime_item.label, overtime_item.kind, overtime_item.amount, overtime_item.taxable_for_irg, overtime_item.subject_to_social_security))
             approved_leaves = db.scalars(select(LeaveRequest).where(
                 LeaveRequest.employee_id == employee.id,
                 LeaveRequest.status == "approved",
@@ -413,9 +420,14 @@ def calculate_payroll_run(
                 "early_leave_minutes": record.early_leave_minutes,
                 "worked_hours": str(record.worked_hours),
                 "overtime_hours": str(record.overtime_hours),
+                "overtime_approved": record.overtime_approved,
+                "overtime_approved_by_user_id": record.overtime_approved_by_user_id,
+                "overtime_approved_at": record.overtime_approved_at.isoformat() if record.overtime_approved_at else None,
                 "absence_days": str(record.absence_days),
                 "is_paid_absence": record.is_paid_absence,
             } for record in attendance]
+            if overtime_details is not None:
+                attendance_snapshot.append({"record_type": "overtime_calculation", **overtime_details})
             attendance_snapshot.extend({
                 "record_type": "approved_leave",
                 "leave_request_id": leave.id,
