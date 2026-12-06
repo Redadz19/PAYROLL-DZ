@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.api.auth_dependencies import require_permissions
 from app.api.payroll_routes import _build_engine_rules
 from app.db.models import (
-    AttendanceRecord, AuditLog, Employee, EmployeePayComponent, Organization, PayComponent, WorkCalendarException,
+    AttendanceRecord, AuditLog, Employee, EmployeePayComponent, LeaveRequest, Organization, PayComponent, WorkCalendarException,
     PayrollPeriod, PayrollRuleSetRecord, PayrollRun, Payslip, PayslipLine,
     Permission, RolePermission, User, UserRole,
 )
@@ -329,10 +329,32 @@ def calculate_payroll_run(
                 AttendanceRecord.work_date >= period.period_start,
                 AttendanceRecord.work_date <= period.period_end,
             ).order_by(AttendanceRecord.work_date)).all()
-            unpaid_absence_days = sum(
+            approved_leaves = db.scalars(select(LeaveRequest).where(
+                LeaveRequest.employee_id == employee.id,
+                LeaveRequest.status == "approved",
+                LeaveRequest.start_date <= period.period_end,
+                LeaveRequest.end_date >= period.period_start,
+            ).order_by(LeaveRequest.start_date, LeaveRequest.id)).all()
+            unpaid_leaves = [leave for leave in approved_leaves if not leave.is_paid]
+            attendance_unpaid_days = sum(
                 (record.absence_days for record in attendance if not record.is_paid_absence),
                 Decimal("0"),
             )
+            # Approved unpaid leave replaces overlapping manual unpaid-absence entries,
+            # preventing the same dates from being deducted twice.
+            covered_attendance_days = sum(
+                (record.absence_days for record in attendance
+                 if not record.is_paid_absence and any(
+                     leave.start_date <= record.work_date <= leave.end_date
+                     for leave in unpaid_leaves
+                 )),
+                Decimal("0"),
+            )
+            unpaid_leave_days = sum(
+                (leave.requested_days for leave in unpaid_leaves),
+                Decimal("0"),
+            )
+            unpaid_absence_days = attendance_unpaid_days - covered_attendance_days + unpaid_leave_days
             if unpaid_absence_days and not absence_code:
                 raise ValueError("توجد أيام غياب غير مدفوعة لكن مجموعة القواعد لا تحدد عنصر اقتطاع الغياب")
             if unpaid_absence_days and absence_code:
@@ -380,6 +402,7 @@ def calculate_payroll_run(
             for field in TOTAL_FIELDS:
                 totals[field] += getattr(result, field)
             attendance_snapshot = [{
+                "record_type": "attendance",
                 "work_date": record.work_date.isoformat(),
                 "status": record.status,
                 "worked_hours": str(record.worked_hours),
@@ -387,6 +410,16 @@ def calculate_payroll_run(
                 "absence_days": str(record.absence_days),
                 "is_paid_absence": record.is_paid_absence,
             } for record in attendance]
+            attendance_snapshot.extend({
+                "record_type": "approved_leave",
+                "leave_request_id": leave.id,
+                "leave_type": leave.leave_type,
+                "start_date": leave.start_date.isoformat(),
+                "end_date": leave.end_date.isoformat(),
+                "requested_days": str(leave.requested_days),
+                "is_paid": leave.is_paid,
+                "reason": leave.reason,
+            } for leave in approved_leaves)
             slip = Payslip(
                 payroll_run_id=run.id, employee_id=employee.id,
                 employee_code_snapshot=employee.employee_code,
