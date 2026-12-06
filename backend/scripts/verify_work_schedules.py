@@ -101,6 +101,23 @@ with TestClient(app) as client:
     assert result["worked_hours"] == "7.17", result
     assert result["overtime_hours"] == "0.50", result
     assert result["early_leave_minutes"] == 0, result
+
+    # Overtime requires explicit approval, is tenant-scoped and cannot be silently edited.
+    assert result["overtime_approved"] is False
+    forbidden_approval = client.post(f"/api/v1/attendance/records/{record_id}/approve-overtime", headers=reader_headers)
+    assert forbidden_approval.status_code == 403, forbidden_approval.text
+    approved_overtime = client.post(f"/api/v1/attendance/records/{record_id}/approve-overtime", headers=admin_headers)
+    assert approved_overtime.status_code == 200, approved_overtime.text
+    assert approved_overtime.json()["overtime_approved"] is True
+    assert approved_overtime.json()["overtime_approved_by_user_id"] is not None
+    assert approved_overtime.json()["overtime_approved_at"] is not None
+    assert client.post(f"/api/v1/attendance/records/{record_id}/approve-overtime", headers=admin_headers).status_code == 409
+    locked_overtime_edit = client.patch(f"/api/v1/attendance/records/{record_id}", headers=admin_headers, json={"overtime_hours": 1.0})
+    assert locked_overtime_edit.status_code == 409, locked_overtime_edit.text
+    reopened_overtime = client.post(f"/api/v1/attendance/records/{record_id}/reopen-overtime", headers=admin_headers)
+    assert reopened_overtime.status_code == 200, reopened_overtime.text
+    assert reopened_overtime.json()["overtime_approved"] is False
+    assert reopened_overtime.json()["overtime_approved_by_user_id"] is None
     assert client.post(f"/api/v1/attendance/records/{record_id}/punch-out",
                        headers=admin_headers, json={"check_out_time": "16:45:00"}).status_code == 409
 
