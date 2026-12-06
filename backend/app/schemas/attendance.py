@@ -107,3 +107,22 @@ class PunchInRequest(BaseModel):
 
 class PunchOutRequest(BaseModel):
     check_out_time: time
+
+
+class WorkScheduleUpdate(BaseModel):
+    employee_id: int | None = None
+    weekday: int | None = Field(default=None, ge=0, le=6)
+    start_time: time | None = None
+    end_time: time | None = None
+    break_minutes: int | None = Field(default=None, ge=0, le=600)
+    grace_period_minutes: int | None = Field(default=None, ge=0, le=240)
+    effective_from: date | None = None
+    effective_to: date | None = None
+
+    @model_validator(mode="after")
+    def validate_schedule(self):
+        if self.start_time is not None and self.end_time is not None and self.end_time <= self.start_time:
+            raise ValueError("وقت نهاية الدوام يجب أن يكون بعد بدايته")
+        if self.effective_from is not None and self.effective_to is not None and self.effective_to < self.effective_from:
+            raise ValueError("تاريخ نهاية سريان الجدول يسبق بدايته")
+        return self
