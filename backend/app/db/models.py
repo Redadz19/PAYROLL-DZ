@@ -189,3 +189,43 @@ class PayrollRuleSetRecord(TimestampMixin, Base):
     created_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     validated_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     validated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+
+class PayComponent(TimestampMixin, Base):
+    """Organization-scoped earning and deduction definitions."""
+
+    __tablename__ = "pay_components"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "code", name="uq_pay_component_org_code"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), nullable=False, index=True)
+    code: Mapped[str] = mapped_column(String(50), nullable=False)
+    name_ar: Mapped[str] = mapped_column(String(180), nullable=False)
+    name_fr: Mapped[str | None] = mapped_column(String(180))
+    kind: Mapped[str] = mapped_column(String(30), nullable=False)
+    taxable_for_irg: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    subject_to_social_security: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+
+class EmployeePayComponent(TimestampMixin, Base):
+    """Effective-dated amount assigned to one employee and pay component."""
+
+    __tablename__ = "employee_pay_components"
+    __table_args__ = (
+        UniqueConstraint(
+            "employee_id", "pay_component_id", "effective_from",
+            name="uq_employee_pay_component_start",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), nullable=False, index=True)
+    pay_component_id: Mapped[int] = mapped_column(ForeignKey("pay_components.id"), nullable=False, index=True)
+    amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    effective_from: Mapped[date] = mapped_column(Date, nullable=False)
+    effective_to: Mapped[date | None] = mapped_column(Date)
+    notes: Mapped[str | None] = mapped_column(String(500))
