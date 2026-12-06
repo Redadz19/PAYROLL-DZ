@@ -17,6 +17,7 @@ export default function Attendance({ token, profile, apiRequest }) {
   const [records,setRecords]=useState([]);
   const [leaveRequests,setLeaveRequests]=useState([]);
   const [workSchedules,setWorkSchedules]=useState([]);
+  const [editingScheduleId,setEditingScheduleId]=useState(null);
   const [scheduleForm,setScheduleForm]=useState({employee_id:"",weekday:"0",start_time:"08:00",end_time:"16:00",break_minutes:"60",grace_period_minutes:"10",effective_from:today.toISOString().slice(0,10),effective_to:""});
   const [leaveForm,setLeaveForm]=useState({employee_id:"",leave_type:"annual",start_date:today.toISOString().slice(0,10),end_date:today.toISOString().slice(0,10),requested_days:"1",is_paid:true,reason:""});
   const [dateFrom,setDateFrom]=useState(monthStart);
@@ -142,14 +143,46 @@ export default function Attendance({ token, profile, apiRequest }) {
   async function submitSchedule(event){
     event.preventDefault();setBusy(true);setError("");setNotice("");
     try{
-      await apiRequest("/work-schedules",token,{method:"POST",body:JSON.stringify({
+      const payload={
         organization_id:Number(organizationId),employee_id:scheduleForm.employee_id?Number(scheduleForm.employee_id):null,
         weekday:Number(scheduleForm.weekday),start_time:scheduleForm.start_time,end_time:scheduleForm.end_time,
         break_minutes:Number(scheduleForm.break_minutes),grace_period_minutes:Number(scheduleForm.grace_period_minutes),
         effective_from:scheduleForm.effective_from,effective_to:scheduleForm.effective_to||null
-      })});
-      setNotice("تم حفظ جدول الدوام الأسبوعي.");
+      };
+      if(editingScheduleId){
+        const {organization_id,...changes}=payload;
+        await apiRequest(`/work-schedules/${editingScheduleId}`,token,{method:"PATCH",body:JSON.stringify(changes)});
+        setNotice("تم تحديث جدول الدوام.");
+      }else{
+        await apiRequest("/work-schedules",token,{method:"POST",body:JSON.stringify(payload)});
+        setNotice("تم حفظ جدول الدوام الأسبوعي.");
+      }
+      setEditingScheduleId(null);
       await loadSchedules();
+    }catch(e){setError(e.message);}
+    finally{setBusy(false);}
+  }
+
+  function editSchedule(schedule){
+    setEditingScheduleId(schedule.id);
+    setScheduleForm({
+      employee_id:schedule.employee_id?String(schedule.employee_id):"",
+      weekday:String(schedule.weekday),start_time:String(schedule.start_time).slice(0,5),
+      end_time:String(schedule.end_time).slice(0,5),break_minutes:String(schedule.break_minutes),
+      grace_period_minutes:String(schedule.grace_period_minutes),effective_from:schedule.effective_from,
+      effective_to:schedule.effective_to||""
+    });
+    setNotice("تعديل جدول الدوام المحدد.");
+  }
+
+  async function deactivateSchedule(id){
+    if(!window.confirm("هل تريد إيقاف جدول الدوام؟ سيبقى محفوظاً في السجل التاريخي."))return;
+    setBusy(true);setError("");
+    try{
+      await apiRequest(`/work-schedules/${id}`,token,{method:"DELETE"});
+      if(editingScheduleId===id)setEditingScheduleId(null);
+      await loadSchedules();
+      setNotice("تم إيقاف جدول الدوام مع الاحتفاظ بسجله.");
     }catch(e){setError(e.message);}
     finally{setBusy(false);}
   }
@@ -214,11 +247,11 @@ export default function Attendance({ token, profile, apiRequest }) {
         <label>فترة السماح (دقيقة)<input type="number" min="0" max="240" value={scheduleForm.grace_period_minutes} onChange={e=>setScheduleForm(v=>({...v,grace_period_minutes:e.target.value}))}/></label>
         <label>ساري من<input type="date" required value={scheduleForm.effective_from} onChange={e=>setScheduleForm(v=>({...v,effective_from:e.target.value}))}/></label>
         <label>ساري إلى<input type="date" value={scheduleForm.effective_to} onChange={e=>setScheduleForm(v=>({...v,effective_to:e.target.value}))}/></label>
-        <div className="attendance-actions"><button className="primary-action" disabled={busy||!organizationId}>حفظ جدول الدوام</button></div>
+        <div className="attendance-actions"><button className="primary-action" disabled={busy||!organizationId}>{editingScheduleId?"حفظ التعديلات":"حفظ جدول الدوام"}</button>{editingScheduleId&&<button type="button" className="secondary-action" onClick={()=>setEditingScheduleId(null)}>إلغاء التعديل</button>}</div>
       </form>}
-      <div className="payroll-table-wrap"><table className="payroll-table"><thead><tr><th>النطاق</th><th>اليوم</th><th>الدوام</th><th>الاستراحة</th><th>السماح</th><th>السريان</th></tr></thead><tbody>
-        {workSchedules.map(s=><tr key={s.id}><td>{s.employee_id?employees.find(e=>e.id===s.employee_id)?.first_name_ar||s.employee_id:"كل المؤسسة"}</td><td>{["الإثنين","الثلاثاء","الأربعاء","الخميس","الجمعة","السبت","الأحد"][s.weekday]}</td><td>{String(s.start_time).slice(0,5)} — {String(s.end_time).slice(0,5)}</td><td>{s.break_minutes} د</td><td>{s.grace_period_minutes} د</td><td>{s.effective_from} — {s.effective_to||"مفتوح"}</td></tr>)}
-        {!workSchedules.length&&<tr><td colSpan="6" className="table-empty">لا توجد جداول دوام مسجلة.</td></tr>}
+      <div className="payroll-table-wrap"><table className="payroll-table"><thead><tr><th>النطاق</th><th>اليوم</th><th>الدوام</th><th>الاستراحة</th><th>السماح</th><th>السريان</th>{canWrite&&<th>الإجراءات</th>}</tr></thead><tbody>
+        {workSchedules.map(s=><tr key={s.id}><td>{s.employee_id?employees.find(e=>e.id===s.employee_id)?.first_name_ar||s.employee_id:"كل المؤسسة"}</td><td>{["الإثنين","الثلاثاء","الأربعاء","الخميس","الجمعة","السبت","الأحد"][s.weekday]}</td><td>{String(s.start_time).slice(0,5)} — {String(s.end_time).slice(0,5)}</td><td>{s.break_minutes} د</td><td>{s.grace_period_minutes} د</td><td>{s.effective_from} — {s.effective_to||"مفتوح"}</td>{canWrite&&<td><div className="run-actions"><button type="button" className="secondary-action" onClick={()=>editSchedule(s)}>تعديل</button><button type="button" className="secondary-action" disabled={busy} onClick={()=>deactivateSchedule(s.id)}>إيقاف</button></div></td>}</tr>)}
+        {!workSchedules.length&&<tr><td colSpan={canWrite?7:6} className="table-empty">لا توجد جداول دوام مسجلة.</td></tr>}
       </tbody></table></div>
     </div>
     <div className="payroll-panel">
