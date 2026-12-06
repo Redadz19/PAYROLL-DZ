@@ -155,3 +155,64 @@ class PayrollPreviewRead(BaseModel):
     employer_extra_charges: Decimal
     net_payable: Decimal
     total_employer_cost: Decimal
+
+
+class PayrollPeriodCreate(BaseModel):
+    organization_id: int
+    year: int = Field(ge=2000, le=2100)
+    month: int = Field(ge=1, le=12)
+
+
+class PayrollPeriodRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    organization_id: int
+    year: int
+    month: int
+    period_start: date
+    period_end: date
+    status: str
+    created_by_user_id: int | None
+    closed_by_user_id: int | None
+    closed_at: datetime | None
+    created_at: datetime
+
+
+class PayrollRunCreate(BaseModel):
+    rule_set_id: int
+
+
+class PayrollRunRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    period_id: int
+    rule_set_id: int
+    sequence: int
+    status: str
+    rule_snapshot: dict[str, Any]
+    totals_snapshot: dict[str, Any]
+    created_by_user_id: int | None
+    calculated_at: datetime | None
+    approved_by_user_id: int | None
+    approved_at: datetime | None
+    closed_by_user_id: int | None
+    closed_at: datetime | None
+    created_at: datetime
+
+
+class PayslipRead(BaseModel):
+    id: int
+    payroll_run_id: int
+    employee_id: int
+    employee_code_snapshot: str
+    employee_name_snapshot: str
+    period_start: date
+    period_end: date
+    currency: str
+    rules_code_snapshot: str
+    rules_version_snapshot: str
+    calculation_snapshot: dict[str, Any]
+    totals_snapshot: dict[str, Any]
+    lines: list[dict[str, Any]] = Field(default_factory=list)
