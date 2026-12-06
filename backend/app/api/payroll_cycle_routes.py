@@ -122,6 +122,14 @@ def create_payroll_run(
         rules.effective_to is not None and rules.effective_to < period.period_end
     ):
         raise HTTPException(status_code=422, detail="مجموعة القواعد لا تغطي الشهر كاملاً")
+    finalized_run = db.scalar(
+        select(PayrollRun.id).where(
+            PayrollRun.period_id == period.id,
+            PayrollRun.status.in_({"approved", "closed"}),
+        ).limit(1)
+    )
+    if finalized_run is not None:
+        raise HTTPException(status_code=409, detail="توجد نسخة معتمدة للدورة؛ لا يمكن إنشاء تشغيل إضافي")
     sequence = (db.scalar(
         select(func.max(PayrollRun.sequence)).where(PayrollRun.period_id == period.id)
     ) or 0) + 1
@@ -144,6 +152,20 @@ def create_payroll_run(
     _audit(db, current_user, period.organization_id, "create", "payroll_run", run.id, f"إنشاء تشغيل مسودة رقم {sequence} للدورة {period.year}-{period.month:02d}")
     db.commit()
     db.refresh(run)
+    return run
+
+
+@router.get("/runs/{run_id}", response_model=PayrollRunRead)
+def get_payroll_run(
+    run_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("hr:read")),
+):
+    run = db.get(PayrollRun, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="تشغيل الأجور غير موجود")
+    period = db.get(PayrollPeriod, run.period_id)
+    _org_access(current_user, period.organization_id)
     return run
 
 
@@ -370,6 +392,13 @@ def close_payroll_run(
     if period.status != "open" or run.status != "approved":
         raise HTTPException(status_code=409, detail="يجب اعتماد التشغيل قبل الإقفال")
     now = datetime.now(timezone.utc)
+    # Freeze the selected final run and mark unused alternatives as superseded.
+    alternatives = db.scalars(select(PayrollRun).where(
+        PayrollRun.period_id == period.id, PayrollRun.id != run.id,
+        PayrollRun.status.in_({"draft", "calculated"}),
+    )).all()
+    for alternative in alternatives:
+        alternative.status = "superseded"
     run.status = "closed"
     run.closed_by_user_id = current_user.id
     run.closed_at = now
