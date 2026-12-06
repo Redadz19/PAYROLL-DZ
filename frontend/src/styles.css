@@ -187,3 +187,12 @@
 .declaration-table-wrap{overflow:auto;border-top:1px solid #e7edf3}
 .declaration-table-wrap .payroll-table{min-width:720px}
 @media(max-width:700px){.declaration-toolbar label{width:100%}.declaration-toolbar button{flex:1}}
+
+
+.declaration-history{padding:13px 15px;border-top:1px solid #e7edf3}
+.declaration-history>b{display:block;font-size:12px;color:#344b60;margin-bottom:9px}
+.declaration-history-list{display:grid;gap:7px}
+.declaration-history-list>div{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:9px 11px;border-radius:7px;background:#f7fafc;font-size:11px}
+.declaration-history-list span{font-weight:700;color:#31485e}
+.declaration-history-list small{color:#7b8b9a}
+.declaration-history-list em{margin-right:auto;color:#9a6a2e;font-style:normal;font-size:10px}
