@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from app.core.security import hash_password
 from app.db import models  # noqa: F401
-from app.db.models import Organization, Permission, Role, RolePermission, User, UserRole
+from app.db.models import Employee, Organization, Permission, Role, RolePermission, User, UserRole
 from app.db.session import Base, SessionLocal, engine
 from app.main import app
 from app.api.payroll_cycle_routes import _scheduled_days
@@ -22,6 +22,11 @@ with SessionLocal() as db:
     other = Organization(legal_name="Calendar Other Organization")
     db.add_all([org, other])
     db.flush()
+    employee = Employee(organization_id=org.id, employee_code="CAL-001", first_name_ar="موظف", last_name_ar="تقويم")
+    other_employee = Employee(organization_id=other.id, employee_code="CAL-002", first_name_ar="موظف", last_name_ar="آخر")
+    db.add_all([employee, other_employee])
+    db.flush()
+    employee_id, other_employee_id = employee.id, other_employee.id
     admin = User(username="calendar_admin", password_hash=hash_password("Calendar-Admin-Password!"),
                  is_superuser=True, is_active=True)
     reader = User(username="calendar_reader", password_hash=hash_password("Calendar-Reader-Password!"),
