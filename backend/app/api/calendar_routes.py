@@ -2,7 +2,7 @@
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -30,6 +30,12 @@ def create_calendar_exception(
     _check_scope(current_user, payload.organization_id)
     if payload.organization_id is not None and db.get(Organization, payload.organization_id) is None:
         raise HTTPException(status_code=404, detail="المؤسسة غير موجودة")
+    duplicate_scope = WorkCalendarException.organization_id.is_(None) if payload.organization_id is None else WorkCalendarException.organization_id == payload.organization_id
+    duplicate = db.scalar(select(WorkCalendarException.id).where(
+        duplicate_scope, WorkCalendarException.exception_date == payload.exception_date
+    ).limit(1))
+    if duplicate is not None:
+        raise HTTPException(status_code=409, detail="يوجد استثناء تقويم مسجل لهذا التاريخ والنطاق")
     record = WorkCalendarException(**payload.model_dump(), created_by_user_id=current_user.id)
     db.add(record)
     try:
