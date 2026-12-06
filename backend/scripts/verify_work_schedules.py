@@ -48,7 +48,6 @@ with SessionLocal() as db:
     db.flush()
     db.add_all([
         RolePermission(role_id=role.id, permission_id=read_perm.id),
-        RolePermission(role_id=role.id, permission_id=write_perm.id),
         UserRole(user_id=reader.id, role_id=role.id),
     ])
     org_a_id, org_b_id = org_a.id, org_b.id
