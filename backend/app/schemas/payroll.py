@@ -56,3 +56,67 @@ class PayrollRuleSetRead(BaseModel):
 
 class PayrollRuleValidation(BaseModel):
     verification_note: str = Field(min_length=10, max_length=2000)
+
+
+from decimal import Decimal
+from pydantic import field_validator
+
+
+class PayComponentCreate(BaseModel):
+    organization_id: int
+    code: str = Field(min_length=1, max_length=50)
+    name_ar: str = Field(min_length=2, max_length=180)
+    name_fr: str | None = Field(default=None, max_length=180)
+    kind: str = Field(pattern="^(earning|employee_deduction|employer_charge)$")
+    taxable_for_irg: bool = False
+    subject_to_social_security: bool = False
+
+    @model_validator(mode="after")
+    def validate_component_flags(self):
+        if self.kind != "earning" and (self.taxable_for_irg or self.subject_to_social_security):
+            raise ValueError("خصائص الوعاء الضريبي والاجتماعي تخص عناصر الاستحقاق فقط")
+        return self
+
+
+class PayComponentRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    organization_id: int
+    code: str
+    name_ar: str
+    name_fr: str | None
+    kind: str
+    taxable_for_irg: bool
+    subject_to_social_security: bool
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class EmployeePayComponentCreate(BaseModel):
+    pay_component_id: int
+    amount: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
+    effective_from: date
+    effective_to: date | None = None
+    notes: str | None = Field(default=None, max_length=500)
+
+    @model_validator(mode="after")
+    def validate_dates(self):
+        if self.effective_to is not None and self.effective_to < self.effective_from:
+            raise ValueError("تاريخ نهاية عنصر الأجر يسبق تاريخ بدايته")
+        return self
+
+
+class EmployeePayComponentRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    employee_id: int
+    pay_component_id: int
+    amount: Decimal
+    effective_from: date
+    effective_to: date | None
+    notes: str | None
+    created_at: datetime
+    updated_at: datetime
