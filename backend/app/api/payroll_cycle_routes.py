@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.api.auth_dependencies import require_permissions
 from app.api.payroll_routes import _build_engine_rules
 from app.db.models import (
-    AttendanceRecord, AuditLog, Employee, EmployeePayComponent, Organization, PayComponent,
+    AttendanceRecord, AuditLog, Employee, EmployeePayComponent, Organization, PayComponent, WorkCalendarException,
     PayrollPeriod, PayrollRuleSetRecord, PayrollRun, Payslip, PayslipLine,
     Permission, RolePermission, User, UserRole,
 )
@@ -58,15 +58,17 @@ def _audit(db: Session, user: User, org_id: int, action: str, entity: str, entit
     ))
 
 
-def _scheduled_days(start, end, rest_weekdays):
+def _scheduled_days(start, end, rest_weekdays, holiday_dates=(), working_overrides=()):
     rest = set(rest_weekdays)
+    holidays = set(holiday_dates)
+    overrides = set(working_overrides)
     if any(not isinstance(day, int) or day < 0 or day > 6 for day in rest):
         raise ValueError("weekly_rest_days يجب أن يحتوي أرقام أيام الأسبوع من 0 إلى 6")
     return sum(1 for offset in range((end - start).days + 1)
-               if (start + timedelta(days=offset)).weekday() not in rest)
+               if ((start + timedelta(days=offset)).weekday() not in rest and (start + timedelta(days=offset)) not in holidays) or (start + timedelta(days=offset)) in overrides)
 
 
-def _proration_factor(start, end, period_start, period_end, method, rest_weekdays):
+def _proration_factor(start, end, period_start, period_end, method, rest_weekdays, holiday_dates=(), working_overrides=()):
     overlap_start = max(start, period_start)
     overlap_end = min(end, period_end)
     if overlap_end < overlap_start:
@@ -85,8 +87,8 @@ def _proration_factor(start, end, period_start, period_end, method, rest_weekday
         numerator = Decimal((overlap_end - overlap_start).days + 1)
         denominator = Decimal("30")
     elif method == "scheduled_workdays":
-        denominator = Decimal(_scheduled_days(period_start, period_end, rest_weekdays))
-        numerator = Decimal(_scheduled_days(overlap_start, overlap_end, rest_weekdays))
+        denominator = Decimal(_scheduled_days(period_start, period_end, rest_weekdays, holiday_dates, working_overrides))
+        numerator = Decimal(_scheduled_days(overlap_start, overlap_end, rest_weekdays, holiday_dates, working_overrides))
     else:
         raise ValueError("proration_method يجب أن يكون none أو calendar_days أو fixed_30 أو scheduled_workdays")
     if denominator <= 0:
@@ -263,6 +265,23 @@ def calculate_payroll_run(
         config = run.rule_snapshot["calculation_config"]
         proration_method = config.get("proration_method", "none")
         rest_weekdays = config.get("weekly_rest_days", [])
+        calendar_records = db.scalars(select(WorkCalendarException).where(
+            WorkCalendarException.exception_date >= period.period_start,
+            WorkCalendarException.exception_date <= period.period_end,
+            (WorkCalendarException.organization_id == period.organization_id) |
+            (WorkCalendarException.organization_id.is_(None)),
+        ).order_by(WorkCalendarException.exception_date)).all()
+        calendar_by_date = {}
+        for calendar_record in calendar_records:
+            # Organization-specific records override national defaults on the same date.
+            if calendar_record.exception_date not in calendar_by_date or calendar_record.organization_id == period.organization_id:
+                calendar_by_date[calendar_record.exception_date] = calendar_record
+        holiday_dates = {
+            day for day, record in calendar_by_date.items() if record.day_type == "holiday"
+        }
+        working_overrides = {
+            day for day, record in calendar_by_date.items() if record.day_type == "working_day"
+        }
         absence_code = config.get("absence_deduction_component_code")
         absence_divisor_method = config.get("absence_deduction_divisor", "calendar_days")
         if absence_code and not str(absence_code).strip():
@@ -289,7 +308,7 @@ def calculate_payroll_run(
                 overlap_end = min(assignment.effective_to or period.period_end, period.period_end)
                 factor = _proration_factor(
                     overlap_start, overlap_end, period.period_start, period.period_end,
-                    proration_method, rest_weekdays,
+                    proration_method, rest_weekdays, holiday_dates, working_overrides,
                 )
                 amount = (assignment.amount * factor).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
                 if amount == 0:
@@ -329,7 +348,7 @@ def calculate_payroll_run(
                 elif absence_divisor_method == "fixed_30":
                     divisor = Decimal("30")
                 elif absence_divisor_method == "scheduled_workdays":
-                    divisor = Decimal(_scheduled_days(period.period_start, period.period_end, rest_weekdays))
+                    divisor = Decimal(_scheduled_days(period.period_start, period.period_end, rest_weekdays, holiday_dates, working_overrides))
                 else:
                     raise ValueError("absence_deduction_divisor غير صالح")
                 if divisor <= 0 or unpaid_absence_days > divisor:
@@ -378,6 +397,11 @@ def calculate_payroll_run(
                 rules_version_snapshot=run.rule_snapshot["version"],
                 calculation_snapshot=run.rule_snapshot,
                 attendance_snapshot=attendance_snapshot,
+                calendar_snapshot=[{
+                    "date": day.isoformat(), "day_type": record.day_type,
+                    "name_ar": record.name_ar, "source_reference": record.source_reference,
+                    "organization_id": record.organization_id,
+                } for day, record in sorted(calendar_by_date.items())],
                 totals_snapshot=result_snapshot,
             )
             db.add(slip)
