@@ -167,4 +167,35 @@ with TestClient(app) as client:
         headers=admin_headers,
     ).status_code == 409
 
+    # A failed multi-employee calculation must roll back every partially written payslip.
+    with SessionLocal() as db:
+        db.add(Employee(
+            organization_id=org_id, employee_code="CYCLE-002",
+            first_name_ar="موظف", last_name_ar="بلا عناصر",
+            hire_date=date(2025, 1, 1), employment_status="active",
+        ))
+        db.commit()
+    august = client.post(
+        "/api/v1/payroll/periods",
+        json={"organization_id": org_id, "year": 2026, "month": 8},
+        headers=admin_headers,
+    )
+    assert august.status_code == 201, august.text
+    august_run = client.post(
+        f"/api/v1/payroll/periods/{august.json()['id']}/runs",
+        json={"rule_set_id": rule_id}, headers=admin_headers,
+    )
+    assert august_run.status_code == 201, august_run.text
+    august_run_id = august_run.json()["id"]
+    failed_calculation = client.post(
+        f"/api/v1/payroll/runs/{august_run_id}/calculate", headers=admin_headers
+    )
+    assert failed_calculation.status_code == 422, failed_calculation.text
+    assert client.get(
+        f"/api/v1/payroll/runs/{august_run_id}", headers=admin_headers
+    ).json()["status"] == "draft"
+    assert client.get(
+        f"/api/v1/payroll/runs/{august_run_id}/payslips", headers=admin_headers
+    ).json() == []
+
 print("Monthly payroll periods, calculation snapshots, tenant isolation and closure checks passed.")
