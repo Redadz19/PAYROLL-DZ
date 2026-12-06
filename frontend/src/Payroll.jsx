@@ -27,6 +27,7 @@ export default function Payroll({ token, profile, apiRequest }) {
   const [enableSocialSecurity, setEnableSocialSecurity] = useState(true);
   const [enableIncomeTax, setEnableIncomeTax] = useState(true);
   const [moduleVersion, setModuleVersion] = useState("");
+  const [verificationNote, setVerificationNote] = useState("");
 
   const canWrite = profile.is_superuser || profile.permissions?.includes("hr:write");
   const canApprove = profile.is_superuser || profile.permissions?.includes("payroll:approve");
@@ -156,9 +157,10 @@ export default function Payroll({ token, profile, apiRequest }) {
     try {
       await apiRequest(`/payroll/rules/${selectedRule.id}/validate`, token, {
         method: "POST",
-        body: JSON.stringify({ verification_note: "تمت مراجعة إعدادات وحدات الضمان الاجتماعي وIRG ومراجعها القانونية قبل اعتماد هذا الإصدار." })
+        body: JSON.stringify({ verification_note: verificationNote.trim() })
       });
       await loadRules();
+      setVerificationNote("");
       setNotice("تم اعتماد إصدار القواعد. يمكن استخدامه في دورة أجور جديدة.");
     } catch (e) { setError(e.message); }
     finally { setBusy(false); }
@@ -254,7 +256,7 @@ export default function Payroll({ token, profile, apiRequest }) {
         <button className="primary-action" onClick={createModuleDraft} disabled={busy || !moduleVersion.trim()}><Plus size={16}/> إنشاء إصدار بهذه الإعدادات</button>
       </div>}
       {selectedRule.status==="draft" && <div className="payroll-alert">هذه مسودة غير قابلة للاستخدام في حساب الأجور حتى اعتمادها من المشرف الأعلى بعد مراجعة المراجع القانونية.</div>}
-      {selectedRule.status==="draft" && profile.is_superuser && <button className="primary-action" onClick={validateRuleDraft} disabled={busy}><CheckCircle2 size={16}/> اعتماد إصدار القواعد</button>}
+      {selectedRule.status==="draft" && profile.is_superuser && <div className="create-period-form"><label>ملاحظة المراجعة قبل الاعتماد<textarea value={verificationNote} onChange={e=>setVerificationNote(e.target.value)} minLength={10} placeholder="دوّن نتيجة مراجعة إعدادات النسب والمراجع القانونية..." rows={3}/></label><button className="primary-action" onClick={validateRuleDraft} disabled={busy || verificationNote.trim().length<10}><CheckCircle2 size={16}/> اعتماد إصدار القواعد</button></div>}
     </section>}
     {selectedRun && <section className="payroll-panel">
       <div className="payroll-panel-head"><div><FileText/><span><b>ملخص التشغيل</b><small>القواعد: {selectedRun.rule_snapshot?.code} · الإصدار {selectedRun.rule_snapshot?.version}</small><small>الضمان الاجتماعي: {socialEnabled?"مفعّل":"معطّل"} · IRG: {taxEnabled?"مفعّل":"معطّل"}</small></span></div><span className="state-open">{selectedRun.status}</span></div>
