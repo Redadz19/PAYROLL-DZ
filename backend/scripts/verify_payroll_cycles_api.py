@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from app.core.security import hash_password
 from app.db import models  # noqa: F401
 from app.db.models import (
-    Employee, EmployeePayComponent, Organization, PayComponent, PayrollRuleSetRecord,
+    AttendanceRecord, Employee, EmployeePayComponent, Organization, PayComponent, PayrollRuleSetRecord,
     Permission, Role, RolePermission, User, UserRole,
 )
 from app.db.session import Base, SessionLocal, engine
@@ -46,7 +46,11 @@ with SessionLocal() as db:
         organization_id=org.id, code="BASE", name_ar="الأجر الأساسي",
         kind="earning", taxable_for_irg=True, subject_to_social_security=True,
     )
-    db.add_all([employee, component])
+    overtime_component = PayComponent(
+        organization_id=org.id, code="OVERTIME", name_ar="تعويض ساعات إضافية",
+        kind="earning", taxable_for_irg=True, subject_to_social_security=True,
+    )
+    db.add_all([employee, component, overtime_component])
     db.flush()
     db.add(EmployeePayComponent(
         employee_id=employee.id, pay_component_id=component.id,
@@ -62,6 +66,23 @@ with SessionLocal() as db:
         verification_note="اختبار آلي فقط، لا يمثل اعتماداً قانونياً.",
     )
     db.add(rules)
+    overtime_rules = PayrollRuleSetRecord(
+        organization_id=org.id, code="CYCLE-OVERTIME-TEST", version="1.0",
+        name_ar="قواعد ساعات إضافية اختبارية", effective_from=date(2026, 1, 1),
+        effective_to=date(2026, 12, 31), status="validated", currency="DZD",
+        calculation_config={
+            **CONFIG,
+            "overtime_payment_component_code": "OVERTIME",
+            "overtime_payment_component_name": "تعويض ساعات إضافية",
+            "overtime_basis_component_code": "BASE",
+            "overtime_hourly_divisor": "160",
+            "overtime_multiplier": "1.25",
+        },
+        legal_sources=[{"title": "TEST ONLY", "issuing_authority": "TEST",
+                        "legal_reference": "TEST", "effective_date": "2026-01-01"}],
+        verification_note="اختبار آلي فقط؛ القاسم والمعامل افتراضيان للاختبار ولا يمثلان قاعدة قانونية.",
+    )
+    db.add(overtime_rules)
     read_permission = Permission(code="hr:read", description="Read payroll")
     write_permission = Permission(code="hr:write", description="Write payroll")
     role = Role(code="cycle_reader_role", name_ar="قارئ")
@@ -82,7 +103,7 @@ with SessionLocal() as db:
     db.add_all([admin, reader])
     db.flush()
     db.add(UserRole(user_id=reader.id, role_id=role.id))
-    org_id, other_org_id, employee_id, rule_id = org.id, other_org.id, employee.id, rules.id
+    org_id, other_org_id, employee_id, rule_id, overtime_rule_id = org.id, other_org.id, employee.id, rules.id, overtime_rules.id
     db.commit()
 
 with TestClient(app) as client:
@@ -93,6 +114,50 @@ with TestClient(app) as client:
 
     admin_headers = login("cycle_admin", "Cycle-Admin-Password!")
     reader_headers = login("cycle_reader", "Cycle-Reader-Password!")
+
+    # Only approved overtime is paid; preview and frozen monthly payslip use identical settings.
+    overtime_period = client.post(
+        "/api/v1/payroll/periods",
+        json={"organization_id": org_id, "year": 2026, "month": 11},
+        headers=admin_headers,
+    )
+    assert overtime_period.status_code == 201, overtime_period.text
+    overtime_period_id = overtime_period.json()["id"]
+    overtime_attendance = client.post(
+        "/api/v1/attendance/records", headers=admin_headers,
+        json={"employee_id": employee_id, "work_date": "2026-11-12", "status": "present",
+              "worked_hours": "8", "overtime_hours": "2", "absence_days": "0"},
+    )
+    assert overtime_attendance.status_code == 201, overtime_attendance.text
+    overtime_record_id = overtime_attendance.json()["id"]
+    assert overtime_attendance.json()["overtime_approved"] is False
+    preview_params = {"rule_set_id": overtime_rule_id, "period_start": "2026-11-01", "period_end": "2026-11-30"}
+    before_approval = client.get(f"/api/v1/payroll/employees/{employee_id}/preview", params=preview_params, headers=admin_headers)
+    assert before_approval.status_code == 200, before_approval.text
+    assert not any(item["component_code"] == "OVERTIME" for item in before_approval.json()["items"])
+    assert client.post(f"/api/v1/attendance/records/{overtime_record_id}/approve-overtime", headers=reader_headers).status_code == 403
+    approved_record = client.post(f"/api/v1/attendance/records/{overtime_record_id}/approve-overtime", headers=admin_headers)
+    assert approved_record.status_code == 200, approved_record.text
+    assert approved_record.json()["overtime_approved"] is True
+    assert client.post(f"/api/v1/attendance/records/{overtime_record_id}/approve-overtime", headers=admin_headers).status_code == 409
+    after_approval = client.get(f"/api/v1/payroll/employees/{employee_id}/preview", params=preview_params, headers=admin_headers)
+    assert after_approval.status_code == 200, after_approval.text
+    overtime_line = next(item for item in after_approval.json()["items"] if item["component_code"] == "OVERTIME")
+    assert str(overtime_line["amount"]) == "656.25", overtime_line
+    overtime_run = client.post(f"/api/v1/payroll/periods/{overtime_period_id}/runs", json={"rule_set_id": overtime_rule_id}, headers=admin_headers)
+    assert overtime_run.status_code == 201, overtime_run.text
+    overtime_run_id = overtime_run.json()["id"]
+    overtime_calculated = client.post(f"/api/v1/payroll/runs/{overtime_run_id}/calculate", headers=admin_headers)
+    assert overtime_calculated.status_code == 200, overtime_calculated.text
+    overtime_slips = client.get(f"/api/v1/payroll/runs/{overtime_run_id}/payslips", headers=admin_headers).json()
+    overtime_slip = next(item for item in overtime_slips if item["employee_id"] == employee_id)
+    frozen_overtime_line = next(line for line in overtime_slip["lines"] if line["component_code_snapshot"] == "OVERTIME")
+    assert str(frozen_overtime_line["amount_snapshot"]) == "656.25"
+    overtime_snapshot = next(item for item in overtime_slip["attendance_snapshot"] if item["record_type"] == "overtime_calculation")
+    assert overtime_snapshot["hours"] == "2.00"
+    assert overtime_snapshot["hourly_divisor"] == "160"
+    assert overtime_snapshot["multiplier"] == "1.25"
+    assert overtime_snapshot["amount"] == "656.25"
 
     created = client.post(
         "/api/v1/payroll/periods",
