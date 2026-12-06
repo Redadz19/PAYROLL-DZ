@@ -63,6 +63,9 @@ class AttendanceRecordRead(BaseModel):
     early_leave_minutes: int
     worked_hours: Decimal
     overtime_hours: Decimal
+    overtime_approved: bool
+    overtime_approved_by_user_id: int | None
+    overtime_approved_at: datetime | None
     absence_days: Decimal
     is_paid_absence: bool
     notes: str | None
