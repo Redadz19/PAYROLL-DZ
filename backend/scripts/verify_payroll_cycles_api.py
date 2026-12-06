@@ -283,6 +283,19 @@ with TestClient(app) as client:
         headers=admin_headers,
     )
     assert september.status_code == 201, september.text
+    preview = client.get(
+        f"/api/v1/payroll/employees/{employee_three_id}/preview",
+        params={
+            "rule_set_id": proration_rule_id,
+            "period_start": "2026-09-01",
+            "period_end": "2026-09-30",
+        },
+        headers=admin_headers,
+    )
+    assert preview.status_code == 200, preview.text
+    assert str(preview.json()["gross_earnings"]) == "15000.00"
+    assert str(preview.json()["other_employee_deductions"]) == "500.00"
+
     september_run = client.post(
         f"/api/v1/payroll/periods/{september.json()['id']}/runs",
         json={"rule_set_id": proration_rule_id}, headers=admin_headers,
