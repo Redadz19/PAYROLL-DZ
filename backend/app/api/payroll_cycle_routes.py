@@ -852,3 +852,43 @@ def export_payroll_declaration(
         media_type=media_type,
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@router.get("/runs/{run_id}/declarations/exports")
+def list_payroll_declaration_exports(
+    run_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("hr:read")),
+):
+    """List audited declaration export events for this organization-scoped run."""
+    run = db.get(PayrollRun, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="تشغيل الأجور غير موجود")
+    period = db.get(PayrollPeriod, run.period_id)
+    _org_access(current_user, period.organization_id)
+    events = db.scalars(
+        select(AuditLog).where(
+            AuditLog.organization_id == period.organization_id,
+            AuditLog.entity_type == "payroll_declaration",
+            AuditLog.entity_id == str(run_id),
+            AuditLog.action == "export",
+        ).order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).limit(100)
+    ).all()
+    result = []
+    for event in events:
+        try:
+            details = json.loads(event.details or "{}")
+        except (TypeError, ValueError):
+            details = {}
+        result.append({
+            "id": event.id,
+            "user_id": event.user_id,
+            "created_at": event.created_at,
+            "declaration_type": details.get("declaration_type"),
+            "format": details.get("format"),
+            "employee_count": details.get("employee_count"),
+            "period": details.get("period"),
+            "rule_version": details.get("rule_version"),
+            "official_filing": details.get("official_filing", False),
+        })
+    return {"payroll_run_id": run_id, "exports": result, "count": len(result)}
