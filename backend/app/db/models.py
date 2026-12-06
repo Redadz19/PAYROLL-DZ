@@ -291,6 +291,7 @@ class Payslip(TimestampMixin, Base):
     rules_version_snapshot: Mapped[str] = mapped_column(String(40), nullable=False)
     calculation_snapshot: Mapped[dict] = mapped_column(JSON, nullable=False)
     attendance_snapshot: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    calendar_snapshot: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     totals_snapshot: Mapped[dict] = mapped_column(JSON, nullable=False)
 
 
@@ -306,6 +307,25 @@ class PayslipLine(Base):
     amount_snapshot: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
     taxable_for_irg_snapshot: Mapped[bool] = mapped_column(Boolean, nullable=False)
     subject_to_social_security_snapshot: Mapped[bool] = mapped_column(Boolean, nullable=False)
+
+
+class WorkCalendarException(TimestampMixin, Base):
+    """A dated workday override; organization_id=None represents a national default."""
+    __tablename__ = "work_calendar_exceptions"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "exception_date", name="uq_work_calendar_org_date"),
+        CheckConstraint("day_type IN ('holiday', 'working_day')", name="ck_work_calendar_day_type"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id"), index=True)
+    exception_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    day_type: Mapped[str] = mapped_column(String(20), nullable=False, default="holiday")
+    name_ar: Mapped[str] = mapped_column(String(180), nullable=False)
+    name_fr: Mapped[str | None] = mapped_column(String(180))
+    source_reference: Mapped[str | None] = mapped_column(String(300))
+    notes: Mapped[str | None] = mapped_column(Text)
+    created_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
 
 
 
