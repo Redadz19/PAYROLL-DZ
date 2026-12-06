@@ -132,3 +132,43 @@
 .leave-form .attendance-notes{grid-column:span 2}
 .leave-form .attendance-actions{align-self:end}
 @media(max-width:760px){.leave-form .attendance-notes{grid-column:span 1}}
+
+
+/* Versioned payroll module switches */
+.payroll-hint {
+  margin: 0 0 14px;
+  color: var(--muted, #64748b);
+  font-size: 13px;
+  line-height: 1.7;
+}
+.module-switch {
+  display: flex !important;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 240px;
+  padding: 12px 14px;
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: 12px;
+  background: var(--surface-soft, #f8fafc);
+  cursor: pointer;
+}
+.module-switch input {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  accent-color: var(--primary, #2563eb);
+  flex: 0 0 auto;
+}
+.module-switch span {
+  display: grid;
+  gap: 4px;
+}
+.module-switch b {
+  color: var(--text, #1e293b);
+  font-size: 14px;
+}
+.module-switch small {
+  color: var(--muted, #64748b);
+  font-size: 12px;
+  line-height: 1.5;
+}
