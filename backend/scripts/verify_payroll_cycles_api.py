@@ -326,6 +326,7 @@ with TestClient(app) as client:
 
     # Fixed-30 proration: a full month remains the monthly amount; 15 eligible days use 15/30.
     with SessionLocal() as db:
+        base_component = db.query(PayComponent).filter_by(code="BASE", organization_id=org_id).one()
         employee_four = Employee(
             organization_id=org_id, employee_code="CYCLE-004",
             first_name_ar="موظف", last_name_ar="أساس ثلاثين",
