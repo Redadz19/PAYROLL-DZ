@@ -1,6 +1,6 @@
 """Monthly payroll periods, runs and immutable payslip snapshots."""
 import calendar
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -63,7 +63,7 @@ def _scheduled_days(start, end, rest_weekdays):
     if any(not isinstance(day, int) or day < 0 or day > 6 for day in rest):
         raise ValueError("weekly_rest_days يجب أن يحتوي أرقام أيام الأسبوع من 0 إلى 6")
     return sum(1 for offset in range((end - start).days + 1)
-               if (start + __import__("datetime").timedelta(days=offset)).weekday() not in rest)
+               if (start + timedelta(days=offset)).weekday() not in rest)
 
 
 def _proration_factor(start, end, period_start, period_end, method, rest_weekdays):
@@ -313,6 +313,8 @@ def calculate_payroll_run(
                 (record.absence_days for record in attendance if not record.is_paid_absence),
                 Decimal("0"),
             )
+            if unpaid_absence_days and not absence_code:
+                raise ValueError("توجد أيام غياب غير مدفوعة لكن مجموعة القواعد لا تحدد عنصر اقتطاع الغياب")
             if unpaid_absence_days and absence_code:
                 base_code = config.get("absence_deduction_basis_component_code")
                 if not base_code or base_code not in prorated_by_code:
