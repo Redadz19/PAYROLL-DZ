@@ -16,6 +16,8 @@ export default function Attendance({ token, profile, apiRequest }) {
   const [employees,setEmployees]=useState([]);
   const [records,setRecords]=useState([]);
   const [leaveRequests,setLeaveRequests]=useState([]);
+  const [workSchedules,setWorkSchedules]=useState([]);
+  const [scheduleForm,setScheduleForm]=useState({employee_id:"",weekday:"0",start_time:"08:00",end_time:"16:00",break_minutes:"60",grace_period_minutes:"10",effective_from:today.toISOString().slice(0,10),effective_to:""});
   const [leaveForm,setLeaveForm]=useState({employee_id:"",leave_type:"annual",start_date:today.toISOString().slice(0,10),end_date:today.toISOString().slice(0,10),requested_days:"1",is_paid:true,reason:""});
   const [dateFrom,setDateFrom]=useState(monthStart);
   const [dateTo,setDateTo]=useState(monthEnd);
@@ -25,6 +27,12 @@ export default function Attendance({ token, profile, apiRequest }) {
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
   const canWrite=profile.is_superuser||profile.permissions?.includes("hr:write");
+
+  async function loadSchedules(org=organizationId) {
+    if(!org){setWorkSchedules([]);return;}
+    const rows=await apiRequest(`/work-schedules?organization_id=${org}`,token);
+    setWorkSchedules(rows);
+  }
 
   async function loadLeaves(org=organizationId) {
     if(!org){setLeaveRequests([]);return;}
@@ -74,7 +82,7 @@ export default function Attendance({ token, profile, apiRequest }) {
 
   useEffect(()=>{
     if(!organizationId)return;
-    loadLeaves().catch(e=>setError(e.message));
+    Promise.all([loadLeaves(),loadSchedules()]).catch(e=>setError(e.message));
   },[organizationId,dateFrom,dateTo]);
 
   async function submitLeave(event){
@@ -91,6 +99,58 @@ export default function Attendance({ token, profile, apiRequest }) {
     setBusy(true);setError("");
     try{await apiRequest(`/leave-requests/${id}/${decision}`,token,{method:"POST",body:JSON.stringify({decision_note:""})});await loadLeaves();setNotice(decision==="approve"?"تم اعتماد الرخصة.":"تم رفض طلب الرخصة.");}
     catch(e){setError(e.message);}
+    finally{setBusy(false);}
+  }
+
+
+  function localDateTime(){
+    const now=new Date();
+    const pad=n=>String(n).padStart(2,"0");
+    return {work_date:`${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}`,
+      time:`${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`};
+  }
+
+  async function punchInNow(){
+    if(!form.employee_id||!organizationId)return;
+    setBusy(true);setError("");setNotice("");
+    try{
+      const now=localDateTime();
+      const result=await apiRequest("/attendance/punch-in",token,{method:"POST",body:JSON.stringify({
+        employee_id:Number(form.employee_id),work_date:now.work_date,check_in_time:now.time
+      })});
+      setNotice(`تم تسجيل الدخول عند ${now.time}. دقائق التأخر: ${result.late_minutes}.`);
+      await loadRows();
+    }catch(e){setError(e.message);}
+    finally{setBusy(false);}
+  }
+
+  async function punchOutNow(){
+    if(!form.employee_id||!organizationId)return;
+    setBusy(true);setError("");setNotice("");
+    try{
+      const now=localDateTime();
+      const rows=await apiRequest(`/attendance/records?organization_id=${organizationId}&date_from=${now.work_date}&date_to=${now.work_date}&employee_id=${form.employee_id}`,token);
+      const open=rows.find(r=>r.check_in_time&&!r.check_out_time);
+      if(!open)throw new Error("لا يوجد تسجيل دخول مفتوح لهذا الموظف اليوم.");
+      const result=await apiRequest(`/attendance/records/${open.id}/punch-out`,token,{method:"POST",body:JSON.stringify({check_out_time:now.time})});
+      setNotice(`تم تسجيل الخروج. ساعات العمل: ${result.worked_hours}، الإضافي المسجل: ${result.overtime_hours}.`);
+      await loadRows();
+    }catch(e){setError(e.message);}
+    finally{setBusy(false);}
+  }
+
+  async function submitSchedule(event){
+    event.preventDefault();setBusy(true);setError("");setNotice("");
+    try{
+      await apiRequest("/work-schedules",token,{method:"POST",body:JSON.stringify({
+        organization_id:Number(organizationId),employee_id:scheduleForm.employee_id?Number(scheduleForm.employee_id):null,
+        weekday:Number(scheduleForm.weekday),start_time:scheduleForm.start_time,end_time:scheduleForm.end_time,
+        break_minutes:Number(scheduleForm.break_minutes),grace_period_minutes:Number(scheduleForm.grace_period_minutes),
+        effective_from:scheduleForm.effective_from,effective_to:scheduleForm.effective_to||null
+      })});
+      setNotice("تم حفظ جدول الدوام الأسبوعي.");
+      await loadSchedules();
+    }catch(e){setError(e.message);}
     finally{setBusy(false);}
   }
 
@@ -123,6 +183,13 @@ export default function Attendance({ token, profile, apiRequest }) {
     <div className="page-heading"><div><small>متابعة الدوام</small><h1>الحضور والغياب</h1><p>تسجيل يومي للحضور والغياب وساعات العمل الإضافية.</p></div><button className="secondary-action" onClick={()=>loadRows().catch(e=>setError(e.message))}><RefreshCw size={16}/> تحديث</button></div>
     {error&&<div className="payroll-alert error">{error}</div>}{notice&&<div className="payroll-alert success">{notice}</div>}
     <div className="payroll-panel">
+      <div className="payroll-panel-head"><div><Clock3/><span><b>تسجيل الدخول والخروج</b><small>يُحتسب التأخر بعد فترة السماح، وتُسجل الساعات الفعلية بعد خصم الاستراحة</small></span></div></div>
+      <div className="attendance-form">
+        <label>الموظف<select value={form.employee_id} onChange={e=>change("employee_id",e.target.value)}><option value="">اختر الموظف</option>{employees.map(e=><option key={e.id} value={e.id}>{e.employee_code} · {e.first_name_ar} {e.last_name_ar}</option>)}</select></label>
+        <div className="attendance-actions"><button type="button" className="primary-action" disabled={busy||!form.employee_id||!canWrite} onClick={punchInNow}>تسجيل الدخول الآن</button><button type="button" className="secondary-action" disabled={busy||!form.employee_id||!canWrite} onClick={punchOutNow}>تسجيل الخروج الآن</button></div>
+      </div>
+    </div>
+    <div className="payroll-panel">
       <div className="payroll-panel-head"><div><Clock3/><span><b>تسجيل حركة يومية</b><small>الغياب غير المدفوع لا يخصم إلا وفق إعدادات مجموعة قواعد الأجور</small></span></div></div>
       {canWrite&&<form className="attendance-form" onSubmit={submit}>
         {profile.is_superuser&&<label>المؤسسة<select value={organizationId} onChange={e=>setOrganizationId(e.target.value)}>{organizations.map(o=><option key={o.id} value={o.id}>{o.legal_name}</option>)}</select></label>}
@@ -137,11 +204,29 @@ export default function Attendance({ token, profile, apiRequest }) {
       </form>}
     </div>
     <div className="payroll-panel">
+      <div className="payroll-panel-head"><div><Clock3/><span><b>جداول الدوام الأسبوعية</b><small>جدول افتراضي للمؤسسة أو جدول خاص بموظف، مع تاريخ بداية السريان</small></span></div></div>
+      {canWrite&&<form className="attendance-form" onSubmit={submitSchedule}>
+        <label>نطاق الجدول<select value={scheduleForm.employee_id} onChange={e=>setScheduleForm(v=>({...v,employee_id:e.target.value}))}><option value="">كل موظفي المؤسسة</option>{employees.map(e=><option key={e.id} value={e.id}>{e.employee_code} · {e.first_name_ar} {e.last_name_ar}</option>)}</select></label>
+        <label>اليوم<select value={scheduleForm.weekday} onChange={e=>setScheduleForm(v=>({...v,weekday:e.target.value}))}>{["الإثنين","الثلاثاء","الأربعاء","الخميس","الجمعة","السبت","الأحد"].map((d,i)=><option key={i} value={i}>{d}</option>)}</select></label>
+        <label>بداية الدوام<input type="time" required value={scheduleForm.start_time} onChange={e=>setScheduleForm(v=>({...v,start_time:e.target.value}))}/></label>
+        <label>نهاية الدوام<input type="time" required value={scheduleForm.end_time} onChange={e=>setScheduleForm(v=>({...v,end_time:e.target.value}))}/></label>
+        <label>مدة الاستراحة (دقيقة)<input type="number" min="0" max="600" value={scheduleForm.break_minutes} onChange={e=>setScheduleForm(v=>({...v,break_minutes:e.target.value}))}/></label>
+        <label>فترة السماح (دقيقة)<input type="number" min="0" max="240" value={scheduleForm.grace_period_minutes} onChange={e=>setScheduleForm(v=>({...v,grace_period_minutes:e.target.value}))}/></label>
+        <label>ساري من<input type="date" required value={scheduleForm.effective_from} onChange={e=>setScheduleForm(v=>({...v,effective_from:e.target.value}))}/></label>
+        <label>ساري إلى<input type="date" value={scheduleForm.effective_to} onChange={e=>setScheduleForm(v=>({...v,effective_to:e.target.value}))}/></label>
+        <div className="attendance-actions"><button className="primary-action" disabled={busy||!organizationId}>حفظ جدول الدوام</button></div>
+      </form>}
+      <div className="payroll-table-wrap"><table className="payroll-table"><thead><tr><th>النطاق</th><th>اليوم</th><th>الدوام</th><th>الاستراحة</th><th>السماح</th><th>السريان</th></tr></thead><tbody>
+        {workSchedules.map(s=><tr key={s.id}><td>{s.employee_id?employees.find(e=>e.id===s.employee_id)?.first_name_ar||s.employee_id:"كل المؤسسة"}</td><td>{["الإثنين","الثلاثاء","الأربعاء","الخميس","الجمعة","السبت","الأحد"][s.weekday]}</td><td>{String(s.start_time).slice(0,5)} — {String(s.end_time).slice(0,5)}</td><td>{s.break_minutes} د</td><td>{s.grace_period_minutes} د</td><td>{s.effective_from} — {s.effective_to||"مفتوح"}</td></tr>)}
+        {!workSchedules.length&&<tr><td colSpan="6" className="table-empty">لا توجد جداول دوام مسجلة.</td></tr>}
+      </tbody></table></div>
+    </div>
+    <div className="payroll-panel">
       <div className="payroll-panel-head"><div><Search/><span><b>سجلات الفترة</b><small>{records.length} سجل</small></span></div></div>
       <div className="attendance-filters"><label>من تاريخ<input type="date" value={dateFrom} onChange={e=>setDateFrom(e.target.value)}/></label><label>إلى تاريخ<input type="date" value={dateTo} onChange={e=>setDateTo(e.target.value)}/></label></div>
-      <div className="payroll-table-wrap"><table className="payroll-table"><thead><tr><th>التاريخ</th><th>الموظف</th><th>الحالة</th><th>ساعات العمل</th><th>إضافي</th><th>الغياب</th><th>الاحتساب</th></tr></thead><tbody>
-        {records.map(r=><tr key={r.id}><td>{r.work_date}</td><td>{employees.find(e=>e.id===r.employee_id)?.first_name_ar||r.employee_id}</td><td>{statuses.find(s=>s[0]===r.status)?.[1]||r.status}</td><td>{r.worked_hours}</td><td>{r.overtime_hours}</td><td>{r.absence_days}</td><td><span className={r.is_paid_absence?"state-open":"state-closed"}>{r.absence_days>0?(r.is_paid_absence?"مدفوع":"غير مدفوع"):"—"}</span></td></tr>)}
-        {!records.length&&<tr><td colSpan="7" className="table-empty">{loading?"جارٍ التحميل...":"لا توجد سجلات في هذه الفترة."}</td></tr>}
+      <div className="payroll-table-wrap"><table className="payroll-table"><thead><tr><th>التاريخ</th><th>الموظف</th><th>الحالة</th><th>الدخول</th><th>الخروج</th><th>التأخر</th><th>الخروج المبكر</th><th>ساعات العمل</th><th>إضافي</th><th>الغياب</th><th>الاحتساب</th></tr></thead><tbody>
+        {records.map(r=><tr key={r.id}><td>{r.work_date}</td><td>{employees.find(e=>e.id===r.employee_id)?.first_name_ar||r.employee_id}</td><td>{statuses.find(s=>s[0]===r.status)?.[1]||r.status}</td><td>{r.check_in_time||"—"}</td><td>{r.check_out_time||"—"}</td><td>{r.late_minutes||0} د</td><td>{r.early_leave_minutes||0} د</td><td>{r.worked_hours}</td><td>{r.overtime_hours}</td><td>{r.absence_days}</td><td><span className={r.is_paid_absence?"state-open":"state-closed"}>{r.absence_days>0?(r.is_paid_absence?"مدفوع":"غير مدفوع"):"—"}</span></td></tr>)}
+        {!records.length&&<tr><td colSpan="11" className="table-empty">{loading?"جارٍ التحميل...":"لا توجد سجلات في هذه الفترة."}</td></tr>}
       </tbody></table></div>
     </div>
     <div className="payroll-panel">
