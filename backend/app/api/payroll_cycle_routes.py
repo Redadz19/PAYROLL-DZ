@@ -622,6 +622,8 @@ def get_social_security_declaration(
 ):
     """Reconciliation worksheet; it is not a statutory CNAS filing form."""
     run, period, slips = _declaration_run_context(run_id, db, current_user)
+    if run.rule_snapshot.get("calculation_config", {}).get("enable_social_security", True) is False:
+        raise HTTPException(status_code=409, detail="ميزة الضمان الاجتماعي معطلة في نسخة قواعد الأجور المستخدمة لهذا التشغيل")
     rows = []
     totals = {
         "social_security_base": Decimal("0.00"),
@@ -665,6 +667,8 @@ def get_income_tax_declaration(
 ):
     """IRG withholding reconciliation; legal filing layout remains configurable."""
     run, period, slips = _declaration_run_context(run_id, db, current_user)
+    if run.rule_snapshot.get("calculation_config", {}).get("enable_income_tax", True) is False:
+        raise HTTPException(status_code=409, detail="ميزة ضريبة الدخل IRG معطلة في نسخة قواعد الأجور المستخدمة لهذا التشغيل")
     rows = []
     totals = {
         "taxable_base": Decimal("0.00"),
