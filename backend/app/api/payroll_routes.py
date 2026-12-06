@@ -1,4 +1,4 @@
-from datetime import date as date_type, datetime, timezone
+from datetime import date as date_type, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.auth_dependencies import get_current_active_user, require_permissions
-from app.db.models import AuditLog, Employee, EmployeePayComponent, Organization, PayComponent, PayrollRuleSetRecord, User
+from app.db.models import AttendanceRecord, AuditLog, Employee, EmployeePayComponent, Organization, PayComponent, PayrollRuleSetRecord, User
 from app.db.session import get_db
 from app.schemas.payroll import (
     EmployeePayComponentCreate, EmployeePayComponentRead, PayComponentCreate,
@@ -401,6 +401,42 @@ def list_employee_pay_components(
 
 
 
+
+
+def _scheduled_workdays(start, end, rest_weekdays):
+    rest = set(rest_weekdays)
+    if any(not isinstance(day, int) or isinstance(day, bool) or day < 0 or day > 6 for day in rest):
+        raise ValueError("weekly_rest_days يجب أن يحتوي أرقام أيام الأسبوع من 0 إلى 6")
+    return sum(
+        1 for offset in range((end - start).days + 1)
+        if (start + timedelta(days=offset)).weekday() not in rest
+    )
+
+
+def _proration_factor(start, end, period_start, period_end, method, rest_weekdays):
+    if end < start:
+        return Decimal("0")
+    if method == "none":
+        if start != period_start or end != period_end:
+            raise ValueError("يوجد عنصر أجر لا يغطي فترة الراتب كاملة")
+        return Decimal("1")
+    if method == "calendar_days":
+        denominator = Decimal((period_end - period_start).days + 1)
+        numerator = Decimal((end - start).days + 1)
+    elif method == "fixed_30":
+        period_days = Decimal((period_end - period_start).days + 1)
+        numerator = Decimal("30") * Decimal((end - start).days + 1) / period_days
+        denominator = Decimal("30")
+    elif method == "scheduled_workdays":
+        denominator = Decimal(_scheduled_workdays(period_start, period_end, rest_weekdays))
+        numerator = Decimal(_scheduled_workdays(start, end, rest_weekdays))
+    else:
+        raise ValueError("طريقة التناسب الزمني غير صالحة")
+    if denominator <= 0:
+        raise ValueError("لا توجد أيام احتساب صالحة في فترة الراتب")
+    return numerator / denominator
+
+
 @router.get(
     "/employees/{employee_id}/preview",
     response_model=PayrollPreviewRead,
@@ -417,7 +453,6 @@ def preview_employee_payroll(
     if employee is None:
         raise HTTPException(status_code=404, detail="الموظف غير موجود")
     _ensure_org_access(current_user, employee.organization_id)
-
     if period_start > period_end:
         raise HTTPException(status_code=422, detail="بداية فترة الأجر يجب ألا تتجاوز نهايتها")
 
@@ -431,63 +466,100 @@ def preview_employee_payroll(
     ):
         raise HTTPException(status_code=422, detail="مجموعة القواعد لا تغطي فترة كشف الراتب كاملة")
 
-    assignments = db.scalars(
-        select(EmployeePayComponent)
-        .where(
-            EmployeePayComponent.employee_id == employee_id,
-            EmployeePayComponent.effective_from <= period_end,
-            or_(
-                EmployeePayComponent.effective_to.is_(None),
-                EmployeePayComponent.effective_to >= period_start,
-            ),
-        )
-        .order_by(EmployeePayComponent.id)
-    ).all()
-
-    pay_items = []
-    preview_items = []
-    for assignment in assignments:
-        if assignment.effective_from > period_start or (
-            assignment.effective_to is not None and assignment.effective_to < period_end
-        ):
-            raise HTTPException(
-                status_code=422,
-                detail="يوجد عنصر أجر لا يغطي فترة الراتب كاملة؛ يجب تقسيم الفترة أو معالجة التناسب قبل الحساب",
-            )
-        component = db.get(PayComponent, assignment.pay_component_id)
-        if component is None or component.organization_id != employee.organization_id:
-            raise HTTPException(status_code=409, detail="تعذر التحقق من عنصر أجر مرتبط بالموظف")
-        pay_items.append(PayItem(
-            code=component.code,
-            label=component.name_ar,
-            amount=assignment.amount,
-            kind=component.kind,
-            taxable_for_irg=component.taxable_for_irg,
-            subject_to_social_security=component.subject_to_social_security,
-        ))
-        preview_items.append({
-            "component_code": component.code,
-            "component_name": component.name_ar,
-            "kind": component.kind,
-            "amount": assignment.amount,
-            "taxable_for_irg": component.taxable_for_irg,
-            "subject_to_social_security": component.subject_to_social_security,
-        })
-
+    config = rules_record.calculation_config
     try:
+        _validate_cycle_config(config)
         engine_rules = _build_engine_rules(
-            rules_record.calculation_config,
-            rules_record.code,
-            rules_record.version,
-            rules_record.effective_from,
-            rules_record.effective_to,
+            config, rules_record.code, rules_record.version,
+            rules_record.effective_from, rules_record.effective_to,
         )
+        proration_method = config.get("proration_method", "none")
+        rest_weekdays = config.get("weekly_rest_days", [])
+        assignments = db.execute(
+            select(EmployeePayComponent, PayComponent)
+            .join(PayComponent, PayComponent.id == EmployeePayComponent.pay_component_id)
+            .where(
+                EmployeePayComponent.employee_id == employee_id,
+                EmployeePayComponent.effective_from <= period_end,
+                or_(
+                    EmployeePayComponent.effective_to.is_(None),
+                    EmployeePayComponent.effective_to >= period_start,
+                ),
+            ).order_by(EmployeePayComponent.id)
+        ).all()
+        pay_items = []
+        preview_items = []
+        prorated_by_code = {}
+        for assignment, component in assignments:
+            if component.organization_id != employee.organization_id or not component.is_active:
+                raise ValueError("تعذر التحقق من عنصر أجر نشط تابع لمؤسسة الموظف")
+            overlap_start = max(assignment.effective_from, period_start)
+            overlap_end = min(assignment.effective_to or period_end, period_end)
+            factor = _proration_factor(
+                overlap_start, overlap_end, period_start, period_end,
+                proration_method, rest_weekdays,
+            )
+            amount = (assignment.amount * factor).quantize(Decimal("0.01"))
+            if amount == 0:
+                continue
+            pay_items.append(PayItem(
+                code=component.code, label=component.name_ar, amount=amount,
+                kind=component.kind, taxable_for_irg=component.taxable_for_irg,
+                subject_to_social_security=component.subject_to_social_security,
+            ))
+            preview_items.append({
+                "component_code": component.code, "component_name": component.name_ar,
+                "kind": component.kind, "amount": amount,
+                "taxable_for_irg": component.taxable_for_irg,
+                "subject_to_social_security": component.subject_to_social_security,
+            })
+            prorated_by_code[component.code] = prorated_by_code.get(component.code, Decimal("0")) + amount
+
+        attendance = db.scalars(select(AttendanceRecord).where(
+            AttendanceRecord.employee_id == employee_id,
+            AttendanceRecord.work_date >= period_start,
+            AttendanceRecord.work_date <= period_end,
+        ).order_by(AttendanceRecord.work_date)).all()
+        unpaid_absence_days = sum(
+            (record.absence_days for record in attendance if not record.is_paid_absence),
+            Decimal("0"),
+        )
+        absence_code = config.get("absence_deduction_component_code")
+        if unpaid_absence_days and not absence_code:
+            raise ValueError("توجد أيام غياب غير مدفوعة لكن مجموعة القواعد لا تحدد عنصر اقتطاع الغياب")
+        if unpaid_absence_days and absence_code:
+            base_code = config.get("absence_deduction_basis_component_code")
+            if not base_code or base_code not in prorated_by_code:
+                raise ValueError("لا يوجد عنصر أساس صالح لاقتطاع الغياب")
+            if absence_code in prorated_by_code:
+                raise ValueError("رمز عنصر اقتطاع الغياب يتعارض مع عنصر أجر مسند")
+            divisor_method = config.get("absence_deduction_divisor", "calendar_days")
+            if divisor_method == "calendar_days":
+                divisor = Decimal((period_end - period_start).days + 1)
+            elif divisor_method == "fixed_30":
+                divisor = Decimal("30")
+            else:
+                divisor = Decimal(_scheduled_workdays(period_start, period_end, rest_weekdays))
+            if divisor <= 0 or unpaid_absence_days > divisor:
+                raise ValueError("عدد أيام الغياب غير متوافق مع أساس الاقتطاع")
+            amount = (prorated_by_code[base_code] * unpaid_absence_days / divisor).quantize(Decimal("0.01"))
+            if amount:
+                label = config.get("absence_deduction_component_name", "اقتطاع الغياب غير المدفوع")
+                pay_items.append(PayItem(
+                    code=absence_code, label=label, amount=amount, kind="employee_deduction",
+                ))
+                preview_items.append({
+                    "component_code": absence_code, "component_name": label,
+                    "kind": "employee_deduction", "amount": amount,
+                    "taxable_for_irg": False, "subject_to_social_security": False,
+                })
+
+        if not pay_items:
+            raise ValueError("لا توجد عناصر أجر مستحقة للموظف في هذه الفترة")
         result = calculate_payroll(
             PayrollInput(
-                employee_id=employee.id,
-                period_start=period_start,
-                period_end=period_end,
-                items=tuple(pay_items),
+                employee_id=employee.id, period_start=period_start,
+                period_end=period_end, items=tuple(pay_items),
             ),
             engine_rules,
         )
