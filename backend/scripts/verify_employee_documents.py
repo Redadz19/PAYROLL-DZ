@@ -1,4 +1,5 @@
 from pathlib import Path
+from datetime import date, timedelta
 from tempfile import TemporaryDirectory
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -33,12 +34,17 @@ with TemporaryDirectory() as folder:
         response = client.post(
             f"/api/v1/hr/employees/{employee_id}/documents",
             headers=headers,
-            data={"document_type":"contract","title":"عقد العمل"},
+            data={"document_type":"contract","title":"عقد العمل","expiry_date":(date.today() + timedelta(days=14)).isoformat()},
             files={"file":("contract.pdf",payload,"application/pdf")},
         )
         assert response.status_code == 201, response.text
         doc = response.json()
         assert doc["size_bytes"] == len(payload)
+        alerts = client.get("/api/v1/hr/alerts/expiring?days=30&kind=documents", headers=headers)
+        assert alerts.status_code == 200, alerts.text
+        assert alerts.json()["total"] == 1, alerts.text
+        assert alerts.json()["items"][0]["kind"] == "document", alerts.text
+        assert alerts.json()["items"][0]["employee_id"] == employee_id, alerts.text
         download = client.get(f"/api/v1/hr/employees/documents/{doc['id']}/download",headers=headers)
         assert download.status_code == 200 and download.content == payload
         assert client.delete(f"/api/v1/hr/employees/documents/{doc['id']}",headers=headers).status_code == 200
