@@ -263,6 +263,18 @@ with TestClient(app) as client:
     )
     assert attendance_list.status_code == 200, attendance_list.text
     assert len(attendance_list.json()) == 1
+    assert client.get(
+        f"/api/v1/attendance/records?organization_id={org_id}&date_from=2026-09-01&date_to=2026-09-30",
+        headers=reader_headers,
+    ).status_code == 403
+    assert client.post(
+        "/api/v1/attendance/records",
+        json={
+            "employee_id": employee_three_id, "work_date": "2026-09-21",
+            "status": "present", "absence_days": "1",
+        },
+        headers=admin_headers,
+    ).status_code == 422
 
     september = client.post(
         "/api/v1/payroll/periods",
