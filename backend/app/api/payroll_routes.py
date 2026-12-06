@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.auth_dependencies import get_current_active_user, require_permissions
-from app.db.models import AttendanceRecord, AuditLog, Employee, EmployeePayComponent, Organization, PayComponent, PayrollRuleSetRecord, User, WorkCalendarException
+from app.db.models import AttendanceRecord, AuditLog, Employee, EmployeePayComponent, LeaveRequest, Organization, PayComponent, PayrollRuleSetRecord, User, WorkCalendarException
 from app.db.session import get_db
 from app.schemas.payroll import (
     EmployeePayComponentCreate, EmployeePayComponentRead, PayComponentCreate,
