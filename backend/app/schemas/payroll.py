@@ -54,6 +54,20 @@ class PayrollRuleSetRead(BaseModel):
     updated_at: datetime
 
 
+class PayrollRuleSetModuleClone(BaseModel):
+    version: str = Field(min_length=1, max_length=40)
+    effective_from: date
+    effective_to: date | None = None
+    enable_social_security: bool
+    enable_income_tax: bool
+
+    @model_validator(mode="after")
+    def validate_dates(self):
+        if self.effective_to is not None and self.effective_to < self.effective_from:
+            raise ValueError("تاريخ نهاية سريان القواعد يسبق تاريخ بدايتها")
+        return self
+
+
 class PayrollRuleValidation(BaseModel):
     verification_note: str = Field(min_length=10, max_length=2000)
 
