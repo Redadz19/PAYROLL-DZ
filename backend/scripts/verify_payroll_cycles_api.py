@@ -439,6 +439,44 @@ with TestClient(app) as client:
     assert slip_three["attendance_snapshot"][0]["absence_days"] == "1.0"
     assert any(line["component_code_snapshot"] == "ABSENCE" for line in slip_three["lines"])
 
+    # Declaration worksheets are available only from an approved payroll run.
+    assert client.get(
+        f"/api/v1/payroll/runs/{september_run_id}/declarations/social-security",
+        headers=admin_headers,
+    ).status_code == 409
+    assert client.post(
+        f"/api/v1/payroll/runs/{september_run_id}/approve", headers=admin_headers
+    ).status_code == 200
+    social_report = client.get(
+        f"/api/v1/payroll/runs/{september_run_id}/declarations/social-security",
+        headers=admin_headers,
+    )
+    assert social_report.status_code == 200, social_report.text
+    social_data = social_report.json()
+    assert social_data["is_official_filing"] is False
+    assert social_data["employee_count"] == len(september_slips)
+    assert social_data["totals"]["social_security_base"] == sum(
+        (Decimal(item["totals_snapshot"]["social_security_base"]) for item in september_slips),
+        Decimal("0.00"),
+    )
+    tax_report = client.get(
+        f"/api/v1/payroll/runs/{september_run_id}/declarations/income-tax",
+        headers=admin_headers,
+    )
+    assert tax_report.status_code == 200, tax_report.text
+    tax_data = tax_report.json()
+    assert tax_data["is_official_filing"] is False
+    assert tax_data["employee_count"] == len(september_slips)
+    assert tax_data["totals"]["income_tax"] == sum(
+        (Decimal(item["totals_snapshot"]["income_tax"]) for item in september_slips),
+        Decimal("0.00"),
+    )
+    assert client.get(
+        f"/api/v1/payroll/runs/{september_run_id}/declarations/social-security",
+        headers=reader_headers,
+    ).status_code == 403
+
+
     # Fixed-30 proration: a full month remains the monthly amount; 15 eligible days use 15/30.
     with SessionLocal() as db:
         base_component = db.query(PayComponent).filter_by(code="BASE", organization_id=org_id).one()
