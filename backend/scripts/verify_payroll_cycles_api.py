@@ -198,4 +198,96 @@ with TestClient(app) as client:
         f"/api/v1/payroll/runs/{august_run_id}/payslips", headers=admin_headers
     ).json() == []
 
-print("Monthly payroll periods, calculation snapshots, tenant isolation and closure checks passed.")
+    # Attendance records, mid-month hiring proration and unpaid absence deduction.
+    with SessionLocal() as db:
+        employee_two = db.query(Employee).filter_by(employee_code="CYCLE-002", organization_id=org_id).one()
+        base_component = db.query(PayComponent).filter_by(code="BASE", organization_id=org_id).one()
+        db.add(EmployeePayComponent(
+            employee_id=employee_two.id, pay_component_id=base_component.id,
+            amount="30000.00", effective_from=date(2026, 9, 1), effective_to=None,
+        ))
+        employee_three = Employee(
+            organization_id=org_id, employee_code="CYCLE-003",
+            first_name_ar="موظف", last_name_ar="منتصف الشهر",
+            hire_date=date(2026, 9, 16), employment_status="active",
+        )
+        db.add(employee_three)
+        db.flush()
+        db.add(EmployeePayComponent(
+            employee_id=employee_three.id, pay_component_id=base_component.id,
+            amount="30000.00", effective_from=date(2026, 9, 16), effective_to=None,
+        ))
+        proration_rules = PayrollRuleSetRecord(
+            organization_id=org_id, code="CYCLE-PRORATION-TEST", version="1.0",
+            name_ar="قواعد تناسب وغياب اختبارية", effective_from=date(2026, 1, 1),
+            effective_to=date(2026, 12, 31), status="validated", currency="DZD",
+            calculation_config={
+                **CONFIG,
+                "proration_method": "calendar_days",
+                "absence_deduction_component_code": "ABSENCE",
+                "absence_deduction_component_name": "اقتطاع غياب غير مدفوع",
+                "absence_deduction_basis_component_code": "BASE",
+                "absence_deduction_divisor": "calendar_days",
+            },
+            legal_sources=[{"title": "TEST ONLY", "issuing_authority": "TEST",
+                            "legal_reference": "TEST", "effective_date": "2026-01-01"}],
+            verification_note="اختبار آلي فقط، لا يمثل اعتماداً قانونياً.",
+        )
+        db.add(proration_rules)
+        employee_three_id, proration_rule_id = employee_three.id, proration_rules.id
+        db.commit()
+
+    attendance = client.post(
+        "/api/v1/attendance/records",
+        json={
+            "employee_id": employee_three_id, "work_date": "2026-09-20",
+            "status": "absent", "absence_days": "1", "is_paid_absence": False,
+            "worked_hours": "0", "overtime_hours": "0",
+        },
+        headers=admin_headers,
+    )
+    assert attendance.status_code == 201, attendance.text
+    attendance_id = attendance.json()["id"]
+    assert attendance.json()["absence_days"] == "1.0"
+    assert client.post(
+        "/api/v1/attendance/records",
+        json={
+            "employee_id": employee_three_id, "work_date": "2026-09-20",
+            "status": "absent", "absence_days": "1", "is_paid_absence": False,
+        },
+        headers=admin_headers,
+    ).status_code == 409
+    attendance_list = client.get(
+        f"/api/v1/attendance/records?organization_id={org_id}&date_from=2026-09-01&date_to=2026-09-30&employee_id={employee_three_id}",
+        headers=admin_headers,
+    )
+    assert attendance_list.status_code == 200, attendance_list.text
+    assert len(attendance_list.json()) == 1
+
+    september = client.post(
+        "/api/v1/payroll/periods",
+        json={"organization_id": org_id, "year": 2026, "month": 9},
+        headers=admin_headers,
+    )
+    assert september.status_code == 201, september.text
+    september_run = client.post(
+        f"/api/v1/payroll/periods/{september.json()['id']}/runs",
+        json={"rule_set_id": proration_rule_id}, headers=admin_headers,
+    )
+    assert september_run.status_code == 201, september_run.text
+    september_run_id = september_run.json()["id"]
+    september_calculation = client.post(
+        f"/api/v1/payroll/runs/{september_run_id}/calculate", headers=admin_headers
+    )
+    assert september_calculation.status_code == 200, september_calculation.text
+    assert september_calculation.json()["totals_snapshot"]["gross_earnings"] == "87000.00"
+    september_slips = client.get(
+        f"/api/v1/payroll/runs/{september_run_id}/payslips", headers=admin_headers
+    ).json()
+    slip_three = next(item for item in september_slips if item["employee_id"] == employee_three_id)
+    assert slip_three["totals_snapshot"]["gross_earnings"] == "15000.00"
+    assert slip_three["totals_snapshot"]["other_employee_deductions"] == "500.00"
+    assert slip_three["attendance_snapshot"][0]["absence_days"] == "1.0"
+    assert any(line["component_code_snapshot"] == "ABSENCE" for line in slip_three["lines"])
+
+print("Payroll cycles, immutable payslips, attendance, proration, absence deductions and rollback checks passed.")
