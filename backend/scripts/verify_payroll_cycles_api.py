@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from app.core.security import hash_password
 from app.db import models  # noqa: F401
 from app.db.models import (
-    AttendanceRecord, Employee, EmployeePayComponent, Organization, PayComponent, PayrollRuleSetRecord,
+    AttendanceRecord, AuditLog, Employee, EmployeePayComponent, Organization, PayComponent, PayrollRuleSetRecord,
     Permission, Role, RolePermission, User, UserRole,
 )
 from app.db.session import Base, SessionLocal, engine
@@ -472,6 +472,40 @@ with TestClient(app) as client:
         (Decimal(item["totals_snapshot"]["income_tax"]) for item in september_slips),
         Decimal("0.00"),
     )
+
+    # CSV and XLSX exports use the approved run snapshot and write an audit event.
+    social_csv = client.get(
+        f"/api/v1/payroll/runs/{september_run_id}/declarations/social-security/export?format=csv",
+        headers=admin_headers,
+    )
+    assert social_csv.status_code == 200, social_csv.text
+    assert "text/csv" in social_csv.headers["content-type"]
+    assert "رقم الموظف" in social_csv.content.decode("utf-8-sig")
+    assert "موظف دورة" in social_csv.content.decode("utf-8-sig")
+
+    tax_xlsx = client.get(
+        f"/api/v1/payroll/runs/{september_run_id}/declarations/income-tax/export?format=xlsx",
+        headers=admin_headers,
+    )
+    assert tax_xlsx.status_code == 200, tax_xlsx.text
+    assert tax_xlsx.content.startswith(b"PK")
+    assert "spreadsheetml.sheet" in tax_xlsx.headers["content-type"]
+
+    assert client.get(
+        f"/api/v1/payroll/runs/{september_run_id}/declarations/social-security/export?format=pdf",
+        headers=admin_headers,
+    ).status_code == 422
+    assert client.get(
+        f"/api/v1/payroll/runs/{september_run_id}/declarations/social-security/export?format=csv",
+        headers=reader_headers,
+    ).status_code == 403
+    with SessionLocal() as db:
+        export_events = db.query(AuditLog).filter_by(
+            action="export", entity_type="payroll_declaration",
+            entity_id=str(september_run_id),
+        ).all()
+        assert len(export_events) == 2
+        assert all('"official_filing": false' in event.details for event in export_events)
     assert client.get(
         f"/api/v1/payroll/runs/{september_run_id}/declarations/social-security",
         headers=reader_headers,
