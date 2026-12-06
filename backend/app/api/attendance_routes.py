@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.auth_dependencies import require_permissions
-from app.db.models import AttendanceRecord, AuditLog, Employee, User, WorkCalendarException, WorkSchedule
+from app.db.models import AttendanceRecord, AuditLog, Employee, PayrollPeriod, PayrollRun, User, WorkCalendarException, WorkSchedule
 from app.db.session import get_db
 from app.schemas.attendance import (
     AttendanceRecordCreate, AttendanceRecordRead, AttendanceRecordUpdate, PunchInRequest, PunchOutRequest,
@@ -21,6 +21,25 @@ def _check_access(user: User, organization_id: int) -> None:
     if not user.is_superuser and user.organization_id != organization_id:
         raise HTTPException(status_code=403, detail="لا يمكنك الوصول إلى بيانات مؤسسة أخرى")
 
+
+
+
+def _ensure_period_unlocked(db: Session, record: AttendanceRecord) -> None:
+    period = db.scalar(select(PayrollPeriod).where(
+        PayrollPeriod.organization_id == record.organization_id,
+        PayrollPeriod.period_start <= record.work_date,
+        PayrollPeriod.period_end >= record.work_date,
+    ))
+    if period is None:
+        return
+    if period.status != "open":
+        raise HTTPException(status_code=409, detail="لا يمكن تعديل الساعات بعد إقفال دورة الأجور")
+    finalized = db.scalar(select(PayrollRun.id).where(
+        PayrollRun.period_id == period.id,
+        PayrollRun.status.in_({"approved", "closed"}),
+    ).limit(1))
+    if finalized is not None:
+        raise HTTPException(status_code=409, detail="لا يمكن تعديل الساعات بعد اعتماد كشف الأجور")
 
 def _validate_values(status_value: str, absence_days: Decimal) -> None:
     if absence_days not in (Decimal("0"), Decimal("0.5"), Decimal("1")):
@@ -110,6 +129,10 @@ def update_attendance_record(
         raise HTTPException(status_code=404, detail="سجل الحضور غير موجود")
     _check_access(current_user, record.organization_id)
     values = payload.model_dump(exclude_unset=True)
+    if record.overtime_approved and set(values).intersection({"overtime_hours", "worked_hours", "check_in_time", "check_out_time", "status"}):
+        raise HTTPException(status_code=409, detail="الساعات الإضافية معتمدة؛ أعد فتح مراجعتها قبل تعديل سجل الحضور")
+    if set(values).intersection({"overtime_hours", "worked_hours", "check_in_time", "check_out_time"}):
+        _ensure_period_unlocked(db, record)
     new_status = values.get("status", record.status)
     new_absence = values.get("absence_days", record.absence_days)
     _validate_values(new_status, new_absence)
@@ -131,10 +154,53 @@ def delete_attendance_record(
     if record is None:
         raise HTTPException(status_code=404, detail="سجل الحضور غير موجود")
     _check_access(current_user, record.organization_id)
+    if record.overtime_approved:
+        raise HTTPException(status_code=409, detail="لا يمكن حذف سجل يتضمن ساعات إضافية معتمدة")
+    _ensure_period_unlocked(db, record)
     _audit(db, current_user, record, "delete")
     db.delete(record)
     db.commit()
     return None
+
+
+
+
+@router.post("/records/{record_id}/approve-overtime", response_model=AttendanceRecordRead)
+def approve_overtime(record_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_permissions("hr:write"))):
+    record = db.get(AttendanceRecord, record_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="سجل الحضور غير موجود")
+    _check_access(current_user, record.organization_id)
+    _ensure_period_unlocked(db, record)
+    if record.overtime_hours <= Decimal("0"):
+        raise HTTPException(status_code=422, detail="لا توجد ساعات إضافية موجبة لاعتمادها")
+    if record.overtime_approved:
+        raise HTTPException(status_code=409, detail="الساعات الإضافية معتمدة مسبقاً")
+    record.overtime_approved = True
+    record.overtime_approved_by_user_id = current_user.id
+    record.overtime_approved_at = datetime.now().astimezone()
+    _audit(db, current_user, record, "approve_overtime")
+    db.commit()
+    db.refresh(record)
+    return record
+
+
+@router.post("/records/{record_id}/reopen-overtime", response_model=AttendanceRecordRead)
+def reopen_overtime(record_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_permissions("hr:write"))):
+    record = db.get(AttendanceRecord, record_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="سجل الحضور غير موجود")
+    _check_access(current_user, record.organization_id)
+    _ensure_period_unlocked(db, record)
+    if not record.overtime_approved:
+        raise HTTPException(status_code=409, detail="الساعات الإضافية ليست معتمدة")
+    record.overtime_approved = False
+    record.overtime_approved_by_user_id = None
+    record.overtime_approved_at = None
+    _audit(db, current_user, record, "reopen_overtime")
+    db.commit()
+    db.refresh(record)
+    return record
 
 
 def _effective_schedule(db: Session, organization_id: int, employee_id: int, work_date: date):
@@ -217,6 +283,8 @@ def punch_out(
     if record is None:
         raise HTTPException(status_code=404, detail="سجل الحضور غير موجود")
     _check_access(current_user, record.organization_id)
+    if record.overtime_approved:
+        raise HTTPException(status_code=409, detail="أعد فتح اعتماد الساعات الإضافية قبل تعديل تسجيل الخروج")
     if record.check_in_time is None:
         raise HTTPException(status_code=409, detail="لا يمكن تسجيل الخروج قبل تسجيل الدخول")
     if record.check_out_time is not None:
