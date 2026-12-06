@@ -372,7 +372,7 @@ class WorkSchedule(TimestampMixin, Base):
     employee_id: Mapped[int | None] = mapped_column(ForeignKey("employees.id"), index=True)
     weekday: Mapped[int] = mapped_column(Integer, nullable=False)
     start_time: Mapped[time] = mapped_column(Time, nullable=False)
-    end_time: Mapped[datetime.time] = mapped_column(Time, nullable=False)
+    end_time: Mapped[time] = mapped_column(Time, nullable=False)
     break_minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     grace_period_minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     effective_from: Mapped[date] = mapped_column(Date, nullable=False)
