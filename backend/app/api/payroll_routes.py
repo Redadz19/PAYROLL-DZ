@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import date as date_type, datetime, timezone
 from decimal import Decimal, InvalidOperation
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -376,13 +376,11 @@ def list_employee_pay_components(
 def preview_employee_payroll(
     employee_id: int,
     rule_set_id: int,
-    period_start,
-    period_end,
+    period_start: date_type,
+    period_end: date_type,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permissions("hr:read")),
 ):
-    from datetime import date as date_type
-
     employee = db.get(Employee, employee_id)
     if employee is None:
         raise HTTPException(status_code=404, detail="الموظف غير موجود")
