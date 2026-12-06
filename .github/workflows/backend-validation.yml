@@ -62,7 +62,7 @@ jobs:
           APP_ENV: development
           DATABASE_URL: sqlite:///./ci_payroll_dz.db
         run: |
-          python -c "from app.main import app; from app.db.session import Base, engine; from app.db import models; Base.metadata.create_all(bind=engine); expected={'organizations','departments','positions','employees','users','roles','permissions','user_roles','role_permissions','audit_logs','employment_contracts','employee_assignments','payroll_rule_sets','pay_components','employee_pay_components','payroll_periods','payroll_runs','payslips','payslip_lines'}; actual=set(Base.metadata.tables); missing=expected-actual; assert not missing, f'Missing tables: {missing}'; print(f'Application import OK; {len(actual)} tables registered.')"
+          python -c "from app.main import app; from app.db.session import Base, engine; from app.db import models; Base.metadata.create_all(bind=engine); expected={'organizations','departments','positions','employees','users','roles','permissions','user_roles','role_permissions','audit_logs','employment_contracts','employee_assignments','attendance_records','payroll_rule_sets','pay_components','employee_pay_components','payroll_periods','payroll_runs','payslips','payslip_lines','attendance_records'}; actual=set(Base.metadata.tables); missing=expected-actual; assert not missing, f'Missing tables: {missing}'; print(f'Application import OK; {len(actual)} tables registered.')"
       - name: Verify Alembic migration from an empty database
         env:
           APP_ENV: test
