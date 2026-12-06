@@ -1,0 +1,382 @@
+"""Monthly payroll periods, runs and immutable payslip snapshots."""
+import calendar
+from datetime import datetime, timezone
+from decimal import Decimal
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import delete, func, select
+from sqlalchemy.orm import Session
+
+from app.api.auth_dependencies import require_permissions
+from app.api.payroll_routes import _build_engine_rules
+from app.db.models import (
+    AuditLog, Employee, EmployeePayComponent, Organization, PayComponent,
+    PayrollPeriod, PayrollRuleSetRecord, PayrollRun, Payslip, PayslipLine,
+    Permission, RolePermission, User, UserRole,
+)
+from app.db.session import get_db
+from app.schemas.payroll import (
+    PayrollPeriodCreate, PayrollPeriodRead, PayrollRunCreate, PayrollRunRead,
+    PayslipRead,
+)
+from app.services.payroll_engine import PayrollInput, PayItem, calculate_payroll
+
+router = APIRouter(prefix="/payroll", tags=["payroll-cycles"])
+
+TOTAL_FIELDS = (
+    "gross_earnings", "taxable_earnings", "social_security_base",
+    "employee_social_contribution", "employer_social_contribution",
+    "taxable_base", "income_tax_before_relief", "income_tax_relief",
+    "income_tax", "other_employee_deductions", "employer_extra_charges",
+    "net_payable", "total_employer_cost",
+)
+
+
+def _org_access(user: User, organization_id: int) -> None:
+    if not user.is_superuser and user.organization_id != organization_id:
+        raise HTTPException(status_code=403, detail="لا يمكنك الوصول إلى بيانات مؤسسة أخرى")
+
+
+def _approval_access(user: User, db: Session) -> None:
+    if user.is_superuser:
+        return
+    allowed = db.scalar(
+        select(Permission.id)
+        .join(RolePermission, RolePermission.permission_id == Permission.id)
+        .join(UserRole, UserRole.role_id == RolePermission.role_id)
+        .where(UserRole.user_id == user.id, Permission.code == "payroll:approve")
+        .limit(1)
+    )
+    if allowed is None:
+        raise HTTPException(status_code=403, detail="اعتماد وإقفال الرواتب يتطلب صلاحية payroll:approve")
+
+
+def _audit(db: Session, user: User, org_id: int, action: str, entity: str, entity_id: int, details: str) -> None:
+    db.add(AuditLog(
+        user_id=user.id, organization_id=org_id, action=action,
+        entity_type=entity, entity_id=str(entity_id), details=details,
+    ))
+
+
+@router.post("/periods", response_model=PayrollPeriodRead, status_code=status.HTTP_201_CREATED)
+def create_payroll_period(
+    payload: PayrollPeriodCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("hr:write")),
+):
+    _org_access(current_user, payload.organization_id)
+    if db.get(Organization, payload.organization_id) is None:
+        raise HTTPException(status_code=404, detail="المؤسسة غير موجودة")
+    start = datetime(payload.year, payload.month, 1).date()
+    end = datetime(payload.year, payload.month, calendar.monthrange(payload.year, payload.month)[1]).date()
+    period = PayrollPeriod(
+        organization_id=payload.organization_id, year=payload.year, month=payload.month,
+        period_start=start, period_end=end, status="open", created_by_user_id=current_user.id,
+    )
+    db.add(period)
+    try:
+        db.flush()
+    except Exception as exc:
+        db.rollback()
+        if "UNIQUE" in str(exc).upper() or "unique" in str(exc).lower():
+            raise HTTPException(status_code=409, detail="دورة هذا الشهر موجودة مسبقاً للمؤسسة") from exc
+        raise
+    _audit(db, current_user, payload.organization_id, "create", "payroll_period", period.id, f"إنشاء دورة أجور {payload.year}-{payload.month:02d}")
+    db.commit()
+    db.refresh(period)
+    return period
+
+
+@router.get("/periods", response_model=list[PayrollPeriodRead])
+def list_payroll_periods(
+    organization_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("hr:read")),
+):
+    _org_access(current_user, organization_id)
+    return db.scalars(
+        select(PayrollPeriod).where(PayrollPeriod.organization_id == organization_id)
+        .order_by(PayrollPeriod.year.desc(), PayrollPeriod.month.desc()).limit(120)
+    ).all()
+
+
+@router.post("/periods/{period_id}/runs", response_model=PayrollRunRead, status_code=status.HTTP_201_CREATED)
+def create_payroll_run(
+    period_id: int,
+    payload: PayrollRunCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("hr:write")),
+):
+    period = db.get(PayrollPeriod, period_id)
+    if period is None:
+        raise HTTPException(status_code=404, detail="دورة الأجور غير موجودة")
+    _org_access(current_user, period.organization_id)
+    if period.status != "open":
+        raise HTTPException(status_code=409, detail="لا يمكن إنشاء تشغيل لدورة مقفلة")
+    rules = db.get(PayrollRuleSetRecord, payload.rule_set_id)
+    if rules is None or rules.status != "validated":
+        raise HTTPException(status_code=422, detail="يجب اختيار مجموعة قواعد أجور معتمدة")
+    if rules.organization_id not in (None, period.organization_id):
+        raise HTTPException(status_code=403, detail="مجموعة القواعد لا تخص مؤسسة الدورة")
+    if rules.effective_from > period.period_start or (
+        rules.effective_to is not None and rules.effective_to < period.period_end
+    ):
+        raise HTTPException(status_code=422, detail="مجموعة القواعد لا تغطي الشهر كاملاً")
+    sequence = (db.scalar(
+        select(func.max(PayrollRun.sequence)).where(PayrollRun.period_id == period.id)
+    ) or 0) + 1
+    snapshot = {
+        "rule_set_id": rules.id, "code": rules.code, "version": rules.version,
+        "name_ar": rules.name_ar, "currency": rules.currency,
+        "effective_from": rules.effective_from.isoformat(),
+        "effective_to": rules.effective_to.isoformat() if rules.effective_to else None,
+        "calculation_config": rules.calculation_config,
+        "legal_sources": rules.legal_sources,
+        "verification_note": rules.verification_note,
+    }
+    run = PayrollRun(
+        period_id=period.id, rule_set_id=rules.id, sequence=sequence,
+        status="draft", rule_snapshot=snapshot, totals_snapshot={},
+        created_by_user_id=current_user.id,
+    )
+    db.add(run)
+    db.flush()
+    _audit(db, current_user, period.organization_id, "create", "payroll_run", run.id, f"إنشاء تشغيل مسودة رقم {sequence} للدورة {period.year}-{period.month:02d}")
+    db.commit()
+    db.refresh(run)
+    return run
+
+
+@router.get("/periods/{period_id}/runs", response_model=list[PayrollRunRead])
+def list_payroll_runs(
+    period_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("hr:read")),
+):
+    period = db.get(PayrollPeriod, period_id)
+    if period is None:
+        raise HTTPException(status_code=404, detail="دورة الأجور غير موجودة")
+    _org_access(current_user, period.organization_id)
+    return db.scalars(
+        select(PayrollRun).where(PayrollRun.period_id == period.id)
+        .order_by(PayrollRun.sequence.desc())
+    ).all()
+
+
+@router.post("/runs/{run_id}/calculate", response_model=PayrollRunRead)
+def calculate_payroll_run(
+    run_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("hr:write")),
+):
+    run = db.get(PayrollRun, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="تشغيل الأجور غير موجود")
+    period = db.get(PayrollPeriod, run.period_id)
+    _org_access(current_user, period.organization_id)
+    if period.status != "open" or run.status not in {"draft", "calculated"}:
+        raise HTTPException(status_code=409, detail="لا يمكن إعادة الحساب بعد اعتماد التشغيل أو إقفال الدورة")
+    try:
+        config = run.rule_snapshot["calculation_config"]
+        engine_rules = _build_engine_rules(
+            config, run.rule_snapshot["code"], run.rule_snapshot["version"],
+            datetime.fromisoformat(run.rule_snapshot["effective_from"]).date(),
+            datetime.fromisoformat(run.rule_snapshot["effective_to"]).date()
+            if run.rule_snapshot.get("effective_to") else None,
+        )
+        employees = db.scalars(
+            select(Employee).where(
+                Employee.organization_id == period.organization_id,
+                Employee.employment_status == "active",
+                (Employee.hire_date.is_(None)) | (Employee.hire_date <= period.period_start),
+            ).order_by(Employee.employee_code)
+        ).all()
+        if not employees:
+            raise ValueError("لا يوجد موظفون نشطون مستحقون للدورة")
+
+        # Replace only the draft calculation's rows; the transaction rolls back as a unit on failure.
+        old_slip_ids = select(Payslip.id).where(Payslip.payroll_run_id == run.id)
+        db.execute(delete(PayslipLine).where(PayslipLine.payslip_id.in_(old_slip_ids)))
+        db.execute(delete(Payslip).where(Payslip.payroll_run_id == run.id))
+
+        totals = {field: Decimal("0.00") for field in TOTAL_FIELDS}
+        for employee in employees:
+            assigned = db.execute(
+                select(EmployeePayComponent, PayComponent)
+                .join(PayComponent, PayComponent.id == EmployeePayComponent.pay_component_id)
+                .where(
+                    EmployeePayComponent.employee_id == employee.id,
+                    EmployeePayComponent.effective_from <= period.period_end,
+                    (EmployeePayComponent.effective_to.is_(None)) |
+                    (EmployeePayComponent.effective_to >= period.period_start),
+                ).order_by(EmployeePayComponent.id)
+            ).all()
+            if not assigned:
+                raise ValueError(f"الموظف {employee.employee_code} لا يملك عناصر أجر مسندة")
+            pay_items = []
+            for assignment, component in assigned:
+                if assignment.effective_from > period.period_start or (
+                    assignment.effective_to is not None and assignment.effective_to < period.period_end
+                ):
+                    raise ValueError(
+                        f"عنصر الأجر {component.code} للموظف {employee.employee_code} لا يغطي الشهر كاملاً؛ التناسب الزمني غير مطبق بعد"
+                    )
+                pay_items.append(PayItem(
+                    code=component.code, label=component.name_ar, amount=assignment.amount,
+                    kind=component.kind, taxable_for_irg=component.taxable_for_irg,
+                    subject_to_social_security=component.subject_to_social_security,
+                ))
+            result = calculate_payroll(
+                PayrollInput(employee_id=employee.id, period_start=period.period_start,
+                             period_end=period.period_end, items=tuple(pay_items)),
+                engine_rules,
+            )
+            result_snapshot = {
+                field: str(getattr(result, field)) for field in TOTAL_FIELDS
+            }
+            for field in TOTAL_FIELDS:
+                totals[field] += getattr(result, field)
+            slip = Payslip(
+                payroll_run_id=run.id, employee_id=employee.id,
+                employee_code_snapshot=employee.employee_code,
+                employee_name_snapshot=f"{employee.first_name_ar} {employee.last_name_ar}",
+                period_start=period.period_start, period_end=period.period_end,
+                currency=run.rule_snapshot["currency"],
+                rules_code_snapshot=run.rule_snapshot["code"],
+                rules_version_snapshot=run.rule_snapshot["version"],
+                calculation_snapshot=run.rule_snapshot,
+                totals_snapshot=result_snapshot,
+            )
+            db.add(slip)
+            db.flush()
+            for assignment, component in assigned:
+                db.add(PayslipLine(
+                    payslip_id=slip.id,
+                    component_code_snapshot=component.code,
+                    component_name_snapshot=component.name_ar,
+                    kind_snapshot=component.kind,
+                    amount_snapshot=assignment.amount,
+                    taxable_for_irg_snapshot=component.taxable_for_irg,
+                    subject_to_social_security_snapshot=component.subject_to_social_security,
+                ))
+        run.status = "calculated"
+        run.calculated_at = datetime.now(timezone.utc)
+        run.totals_snapshot = {key: str(value.quantize(Decimal("0.01"))) for key, value in totals.items()}
+        _audit(db, current_user, period.organization_id, "calculate", "payroll_run", run.id, f"حساب {len(employees)} كشف راتب مع حفظ نسخة القواعد والعناصر")
+        db.commit()
+    except (ValueError, KeyError, TypeError) as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=f"تعذر حساب دورة الأجور: {exc}") from exc
+    db.refresh(run)
+    return run
+
+
+@router.get("/runs/{run_id}/payslips", response_model=list[PayslipRead])
+def list_run_payslips(
+    run_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("hr:read")),
+):
+    run = db.get(PayrollRun, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="تشغيل الأجور غير موجود")
+    period = db.get(PayrollPeriod, run.period_id)
+    _org_access(current_user, period.organization_id)
+    slips = db.scalars(select(Payslip).where(Payslip.payroll_run_id == run.id).order_by(Payslip.employee_code_snapshot)).all()
+    return [{
+        **{column: getattr(slip, column) for column in (
+            "id", "payroll_run_id", "employee_id", "employee_code_snapshot",
+            "employee_name_snapshot", "period_start", "period_end", "currency",
+            "rules_code_snapshot", "rules_version_snapshot", "calculation_snapshot",
+            "totals_snapshot",
+        )},
+        "lines": [{
+            "component_code_snapshot": line.component_code_snapshot,
+            "component_name_snapshot": line.component_name_snapshot,
+            "kind_snapshot": line.kind_snapshot,
+            "amount_snapshot": line.amount_snapshot,
+            "taxable_for_irg_snapshot": line.taxable_for_irg_snapshot,
+            "subject_to_social_security_snapshot": line.subject_to_social_security_snapshot,
+        } for line in db.scalars(select(PayslipLine).where(PayslipLine.payslip_id == slip.id)).all()],
+    } for slip in slips]
+
+
+@router.get("/payslips/{payslip_id}", response_model=PayslipRead)
+def get_payslip(
+    payslip_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("hr:read")),
+):
+    slip = db.get(Payslip, payslip_id)
+    if slip is None:
+        raise HTTPException(status_code=404, detail="كشف الراتب غير موجود")
+    run = db.get(PayrollRun, slip.payroll_run_id)
+    period = db.get(PayrollPeriod, run.period_id)
+    _org_access(current_user, period.organization_id)
+    lines = db.scalars(select(PayslipLine).where(PayslipLine.payslip_id == slip.id)).all()
+    return {
+        **{column: getattr(slip, column) for column in (
+            "id", "payroll_run_id", "employee_id", "employee_code_snapshot",
+            "employee_name_snapshot", "period_start", "period_end", "currency",
+            "rules_code_snapshot", "rules_version_snapshot", "calculation_snapshot",
+            "totals_snapshot",
+        )},
+        "lines": [{
+            "component_code_snapshot": line.component_code_snapshot,
+            "component_name_snapshot": line.component_name_snapshot,
+            "kind_snapshot": line.kind_snapshot,
+            "amount_snapshot": line.amount_snapshot,
+            "taxable_for_irg_snapshot": line.taxable_for_irg_snapshot,
+            "subject_to_social_security_snapshot": line.subject_to_social_security_snapshot,
+        } for line in lines],
+    }
+
+
+@router.post("/runs/{run_id}/approve", response_model=PayrollRunRead)
+def approve_payroll_run(
+    run_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("hr:write")),
+):
+    run = db.get(PayrollRun, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="تشغيل الأجور غير موجود")
+    period = db.get(PayrollPeriod, run.period_id)
+    _org_access(current_user, period.organization_id)
+    _approval_access(current_user, db)
+    if period.status != "open" or run.status != "calculated":
+        raise HTTPException(status_code=409, detail="يجب أن يكون التشغيل محسوباً والدورة مفتوحة قبل الاعتماد")
+    run.status = "approved"
+    run.approved_by_user_id = current_user.id
+    run.approved_at = datetime.now(timezone.utc)
+    _audit(db, current_user, period.organization_id, "approve", "payroll_run", run.id, "اعتماد تشغيل الأجور")
+    db.commit()
+    db.refresh(run)
+    return run
+
+
+@router.post("/runs/{run_id}/close", response_model=PayrollRunRead)
+def close_payroll_run(
+    run_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("hr:write")),
+):
+    run = db.get(PayrollRun, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="تشغيل الأجور غير موجود")
+    period = db.get(PayrollPeriod, run.period_id)
+    _org_access(current_user, period.organization_id)
+    _approval_access(current_user, db)
+    if period.status != "open" or run.status != "approved":
+        raise HTTPException(status_code=409, detail="يجب اعتماد التشغيل قبل الإقفال")
+    now = datetime.now(timezone.utc)
+    run.status = "closed"
+    run.closed_by_user_id = current_user.id
+    run.closed_at = now
+    period.status = "closed"
+    period.closed_by_user_id = current_user.id
+    period.closed_at = now
+    _audit(db, current_user, period.organization_id, "close", "payroll_run", run.id, "إقفال نهائي لدورة الأجور؛ التعديل والحساب مجدداً ممنوعان")
+    db.commit()
+    db.refresh(run)
+    return run
