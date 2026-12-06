@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { Users, Plus, Search, RefreshCw, Pencil, UserRoundX, X, Save, LoaderCircle } from "lucide-react";
+import { Users, Plus, Search, RefreshCw, Pencil, UserRoundX, X, Save, LoaderCircle, FolderOpen } from "lucide-react";
+import EmployeeDocuments from "./EmployeeDocuments.jsx";
 
 const blank = { organization_id: "", employee_code: "", first_name_ar: "", last_name_ar: "", first_name_fr: "", last_name_fr: "", national_id: "", email: "", phone: "", hire_date: "" };
 
@@ -15,6 +16,7 @@ export default function Employees({ token, profile, apiRequest }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [selectedEmployee, setSelectedEmployee] = useState(null);
 
   async function loadOrganizations() {
     const data = await apiRequest("/hr/organizations", token);
@@ -135,6 +137,7 @@ export default function Employees({ token, profile, apiRequest }) {
       <label>رقم الهاتف<input value={form.phone} onChange={e=>setForm({...form,phone:e.target.value})}/></label>
       <div className="employee-form-actions"><button type="button" className="cancel" onClick={()=>setShowForm(false)}>إلغاء</button><button type="submit" className="add" disabled={busy}>{busy?<LoaderCircle className="spin"/>:<Save/>}{editing?" حفظ التعديلات":" حفظ الموظف"}</button></div>
     </form></div>}
-    <div className="employee-table-wrap">{loading?<div className="table-empty"><LoaderCircle className="spin"/> جارٍ تحميل البيانات...</div>:!organizationId?<div className="table-empty">لا توجد مؤسسة مرتبطة بهذا الحساب.</div>:employees.length===0?<div className="table-empty"><Users/><b>لا توجد ملفات موظفين بعد</b><small>ابدأ بإضافة أول موظف إلى المؤسسة.</small></div>:<table className="employee-table"><thead><tr><th>رقم الموظف</th><th>الاسم واللقب</th><th>رقم التعريف الوطني</th><th>تاريخ التوظيف</th><th>الحالة</th><th>الإجراءات</th></tr></thead><tbody>{employees.map(e=><tr key={e.id}><td><b>{e.employee_code}</b></td><td><strong>{e.first_name_ar} {e.last_name_ar}</strong><small>{[e.first_name_fr,e.last_name_fr].filter(Boolean).join(" ")}</small></td><td>{e.national_id||"—"}</td><td>{e.hire_date||"—"}</td><td><span className={`status-pill ${e.employment_status}`}>{({active:"نشط",suspended:"موقوف",terminated:"منتهية الخدمة",retired:"متقاعد"})[e.employment_status]||e.employment_status}</span></td><td><div className="row-actions">{canWrite && <button title="تعديل" onClick={()=>startEdit(e)}><Pencil/></button>}{canWrite && e.employment_status==="active"&&<button title="إيقاف" onClick={()=>suspendEmployee(e)}><UserRoundX/></button>}</div></td></tr>)}</tbody></table>}</div>
+    {selectedEmployee && <EmployeeDocuments employee={selectedEmployee} token={token} canWrite={canWrite} apiRequest={apiRequest} onClose={()=>setSelectedEmployee(null)} />}
+    {!selectedEmployee && <div className="employee-table-wrap">{loading?<div className="table-empty"><LoaderCircle className="spin"/> جارٍ تحميل البيانات...</div>:!organizationId?<div className="table-empty">لا توجد مؤسسة مرتبطة بهذا الحساب.</div>:employees.length===0?<div className="table-empty"><Users/><b>لا توجد ملفات موظفين بعد</b><small>ابدأ بإضافة أول موظف إلى المؤسسة.</small></div>:<table className="employee-table"><thead><tr><th>رقم الموظف</th><th>الاسم واللقب</th><th>رقم التعريف الوطني</th><th>تاريخ التوظيف</th><th>الحالة</th><th>الملف الإداري</th><th>الإجراءات</th></tr></thead><tbody>{employees.map(e=><tr key={e.id}><td><b>{e.employee_code}</b></td><td><strong>{e.first_name_ar} {e.last_name_ar}</strong><small>{[e.first_name_fr,e.last_name_fr].filter(Boolean).join(" ")}</small></td><td>{e.national_id||"—"}</td><td>{e.hire_date||"—"}</td><td><span className={`status-pill ${e.employment_status}`}>{({active:"نشط",suspended:"موقوف",terminated:"منتهية الخدمة",retired:"متقاعد"})[e.employment_status]||e.employment_status}</span></td><td><button className="secondary-action" onClick={()=>setSelectedEmployee(e)}><FolderOpen size={15}/> فتح الملف</button></td><td><div className="row-actions">{canWrite && <button title="تعديل" onClick={()=>startEdit(e)}><Pencil/></button>}{canWrite && e.employment_status==="active"&&<button title="إيقاف" onClick={()=>suspendEmployee(e)}><UserRoundX/></button>}</div></td></tr>)}</tbody></table>}</div>}
   </div>;
 }
