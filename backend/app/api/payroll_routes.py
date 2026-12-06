@@ -538,10 +538,30 @@ def preview_employee_payroll(
             AttendanceRecord.work_date >= period_start,
             AttendanceRecord.work_date <= period_end,
         ).order_by(AttendanceRecord.work_date)).all()
-        unpaid_absence_days = sum(
+        approved_leaves = db.scalars(select(LeaveRequest).where(
+            LeaveRequest.employee_id == employee_id,
+            LeaveRequest.status == "approved",
+            LeaveRequest.start_date <= period_end,
+            LeaveRequest.end_date >= period_start,
+        ).order_by(LeaveRequest.start_date, LeaveRequest.id)).all()
+        unpaid_leaves = [leave for leave in approved_leaves if not leave.is_paid]
+        attendance_unpaid_days = sum(
             (record.absence_days for record in attendance if not record.is_paid_absence),
             Decimal("0"),
         )
+        covered_attendance_days = sum(
+            (record.absence_days for record in attendance
+             if not record.is_paid_absence and any(
+                 leave.start_date <= record.work_date <= leave.end_date
+                 for leave in unpaid_leaves
+             )),
+            Decimal("0"),
+        )
+        unpaid_leave_days = sum(
+            (leave.requested_days for leave in unpaid_leaves),
+            Decimal("0"),
+        )
+        unpaid_absence_days = attendance_unpaid_days - covered_attendance_days + unpaid_leave_days
         absence_code = config.get("absence_deduction_component_code")
         if unpaid_absence_days and not absence_code:
             raise ValueError("توجد أيام غياب غير مدفوعة لكن مجموعة القواعد لا تحدد عنصر اقتطاع الغياب")
