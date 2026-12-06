@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Wallet, Plus, RefreshCw, Calculator, CheckCircle2, Lock, FileText, Printer, LoaderCircle, CalendarDays } from "lucide-react";
+import { Wallet, Plus, RefreshCw, Calculator, CheckCircle2, Lock, FileText, Printer, LoaderCircle, CalendarDays, Download, ClipboardList } from "lucide-react";
 
 const money = (value, currency = "DZD") => new Intl.NumberFormat("ar-DZ", {
   style: "currency", currency, maximumFractionDigits: 2
@@ -7,7 +7,7 @@ const money = (value, currency = "DZD") => new Intl.NumberFormat("ar-DZ", {
 
 const monthNames = ["جانفي","فيفري","مارس","أفريل","ماي","جوان","جويلية","أوت","سبتمبر","أكتوبر","نوفمبر","ديسمبر"];
 
-export default function Payroll({ token, profile, apiRequest }) {
+export default function Payroll({ token, profile, apiRequest, apiBase = "" }) {
   const today = new Date();
   const [organizations, setOrganizations] = useState([]);
   const [organizationId, setOrganizationId] = useState(profile.organization_id ? String(profile.organization_id) : "");
@@ -28,6 +28,8 @@ export default function Payroll({ token, profile, apiRequest }) {
   const [enableIncomeTax, setEnableIncomeTax] = useState(true);
   const [moduleVersion, setModuleVersion] = useState("");
   const [verificationNote, setVerificationNote] = useState("");
+  const [declarationType, setDeclarationType] = useState("social-security");
+  const [declarationReport, setDeclarationReport] = useState(null);
 
   const canWrite = profile.is_superuser || profile.permissions?.includes("hr:write");
   const canApprove = profile.is_superuser || profile.permissions?.includes("payroll:approve");
@@ -194,6 +196,48 @@ export default function Payroll({ token, profile, apiRequest }) {
     finally { setBusy(false); }
   }
 
+  async function loadDeclaration() {
+    if (!runId) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const report = await apiRequest(`/payroll/runs/${runId}/declarations/${declarationType}`, token);
+      setDeclarationReport(report);
+      setNotice("تم تحميل تقرير المطابقة من نسخة الرواتب المعتمدة. التقرير تحضيري وليس تصريحاً رسمياً.");
+    } catch (e) { setDeclarationReport(null); setError(e.message); }
+    finally { setBusy(false); }
+  }
+
+  async function exportDeclaration(format) {
+    if (!runId) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const response = await fetch(`${apiBase}/api/v1/payroll/runs/${runId}/declarations/${declarationType}/export?format=${format}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {}
+      });
+      if (!response.ok) {
+        let message = "تعذر تصدير التقرير.";
+        try { message = (await response.json()).detail || message; } catch {}
+        throw new Error(message);
+      }
+      const blob = await response.blob();
+      const disposition = response.headers.get("Content-Disposition") || "";
+      const filename = disposition.match(/filename="([^"]+)"/)?.[1] || `payroll-declaration-${runId}.${format}`;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url; link.download = filename; document.body.appendChild(link); link.click(); link.remove();
+      URL.revokeObjectURL(url);
+      setNotice(`تم إنشاء ملف ${format.toUpperCase()} وتسجيل عملية التصدير.`);
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  }
+
+  const declarationFields = declarationType === "social-security"
+    ? [["employee_code","رقم الموظف"],["employee_name","اسم الموظف"],["social_security_base","وعاء الضمان"],["employee_social_contribution","حصة العامل"],["employer_social_contribution","حصة المستخدم"]]
+    : [["employee_code","رقم الموظف"],["employee_name","اسم الموظف"],["taxable_base","الوعاء الضريبي"],["income_tax_before_relief","قبل التخفيض"],["income_tax_relief","التخفيض"],["income_tax","IRG"]];
+  const declarationTotals = declarationType === "social-security"
+    ? [["social_security_base","وعاء الضمان"],["employee_social_contribution","حصة العامل"],["employer_social_contribution","حصة المستخدم"]]
+    : [["taxable_base","الوعاء الضريبي"],["income_tax_before_relief","قبل التخفيض"],["income_tax_relief","التخفيض"],["income_tax","IRG"]];
+
   const runConfig = selectedRun?.rule_snapshot?.calculation_config || {};
   const socialEnabled = runConfig.enable_social_security !== false;
   const taxEnabled = runConfig.enable_income_tax !== false;
@@ -257,6 +301,27 @@ export default function Payroll({ token, profile, apiRequest }) {
       </div>}
       {selectedRule.status==="draft" && <div className="payroll-alert">هذه مسودة غير قابلة للاستخدام في حساب الأجور حتى اعتمادها من المشرف الأعلى بعد مراجعة المراجع القانونية.</div>}
       {selectedRule.status==="draft" && profile.is_superuser && <div className="create-period-form"><label>ملاحظة المراجعة قبل الاعتماد<textarea value={verificationNote} onChange={e=>setVerificationNote(e.target.value)} minLength={10} placeholder="دوّن نتيجة مراجعة إعدادات النسب والمراجع القانونية..." rows={3}/></label><button className="primary-action" onClick={validateRuleDraft} disabled={busy || verificationNote.trim().length<10}><CheckCircle2 size={16}/> اعتماد إصدار القواعد</button></div>}
+    </section>}
+    {selectedRun && ["approved","closed"].includes(selectedRun.status) && <section className="payroll-panel declaration-panel">
+      <div className="payroll-panel-head"><div><ClipboardList/><span><b>التصريحات الاجتماعية والضريبية</b><small>تقارير مطابقة من نسخة كشف الراتب المحفوظة · لا تمثل نماذج إيداع رسمية</small></span></div><span className="state-open">مراجعة</span></div>
+      <div className="declaration-toolbar">
+        <label>نوع التقرير<select value={declarationType} onChange={e=>{setDeclarationType(e.target.value);setDeclarationReport(null);}}>
+          <option value="social-security" disabled={!socialEnabled}>الضمان الاجتماعي</option>
+          <option value="income-tax" disabled={!taxEnabled}>الضريبة على الدخل الإجمالي IRG</option>
+        </select></label>
+        <button className="secondary-action" onClick={loadDeclaration} disabled={busy || (declarationType==="social-security"?!socialEnabled:!taxEnabled)}><ClipboardList size={15}/> معاينة التقرير</button>
+        <button className="secondary-action" onClick={()=>exportDeclaration("csv")} disabled={busy || (declarationType==="social-security"?!socialEnabled:!taxEnabled)}><Download size={15}/> CSV</button>
+        <button className="primary-action" onClick={()=>exportDeclaration("xlsx")} disabled={busy || (declarationType==="social-security"?!socialEnabled:!taxEnabled)}><Download size={15}/> Excel</button>
+      </div>
+      <p className="payroll-hint">التصدير متاح بعد اعتماد تشغيل الرواتب. كل عملية تصدير تُسجّل في سجل التدقيق مع نوع التقرير والصيغة والإصدار المستخدم.</p>
+      {declarationReport && <div className="declaration-preview">
+        <div className="declaration-meta"><b>{declarationType==="social-security"?"مطابقة الضمان الاجتماعي":"مطابقة IRG"}</b><span>{declarationReport.period?.year}-{String(declarationReport.period?.month||"").padStart(2,"0")} · {declarationReport.employee_count} موظف · تشغيل #{declarationReport.run_sequence}</span><span>الحالة: تحضيري / غير رسمي</span></div>
+        <div className="declaration-total-grid">{declarationTotals.map(([key,label])=><div key={key}><small>{label}</small><b>{money(declarationReport.totals?.[key],declarationReport.currency||"DZD")}</b></div>)}</div>
+        <div className="declaration-table-wrap"><table className="payroll-table"><thead><tr>{declarationFields.map(([key,label])=><th key={key}>{label}</th>)}</tr></thead><tbody>
+          {(declarationReport.employees||[]).map((row,index)=><tr key={row.employee_id||index}>{declarationFields.map(([key])=><td key={key}>{key.includes("employee_")||key==="employee_code"||key==="employee_name"?row[key]:money(row[key],declarationReport.currency||"DZD")}</td>)}</tr>)}
+          {!declarationReport.employees?.length && <tr><td colSpan={declarationFields.length} className="table-empty">لا توجد بيانات في التقرير.</td></tr>}
+        </tbody></table></div>
+      </div>}
     </section>}
     {selectedRun && <section className="payroll-panel">
       <div className="payroll-panel-head"><div><FileText/><span><b>ملخص التشغيل</b><small>القواعد: {selectedRun.rule_snapshot?.code} · الإصدار {selectedRun.rule_snapshot?.version}</small><small>الضمان الاجتماعي: {socialEnabled?"مفعّل":"معطّل"} · IRG: {taxEnabled?"مفعّل":"معطّل"}</small></span></div><span className="state-open">{selectedRun.status}</span></div>
