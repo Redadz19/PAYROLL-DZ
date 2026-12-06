@@ -214,5 +214,6 @@ class PayslipRead(BaseModel):
     rules_code_snapshot: str
     rules_version_snapshot: str
     calculation_snapshot: dict[str, Any]
+    attendance_snapshot: list[dict[str, Any]] = Field(default_factory=list)
     totals_snapshot: dict[str, Any]
     lines: list[dict[str, Any]] = Field(default_factory=list)
