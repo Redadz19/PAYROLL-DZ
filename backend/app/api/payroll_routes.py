@@ -11,9 +11,9 @@ from app.db.models import AuditLog, Employee, EmployeePayComponent, Organization
 from app.db.session import get_db
 from app.schemas.payroll import (
     EmployeePayComponentCreate, EmployeePayComponentRead, PayComponentCreate,
-    PayComponentRead, PayrollRuleSetCreate, PayrollRuleSetRead, PayrollRuleValidation,
+    PayComponentRead, PayrollPreviewRead, PayrollRuleSetCreate, PayrollRuleSetRead, PayrollRuleValidation,
 )
-from app.services.payroll_engine import PayrollRuleSet, TaxBracket
+from app.services.payroll_engine import PayrollInput, PayrollRuleSet, PayItem, TaxBracket, calculate_payroll
 
 router = APIRouter(prefix="/payroll", tags=["payroll"])
 
@@ -366,3 +366,123 @@ def list_employee_pay_components(
     return db.scalars(
         query.order_by(EmployeePayComponent.effective_from.desc()).limit(500)
     ).all()
+
+
+
+@router.get(
+    "/employees/{employee_id}/preview",
+    response_model=PayrollPreviewRead,
+)
+def preview_employee_payroll(
+    employee_id: int,
+    rule_set_id: int,
+    period_start,
+    period_end,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("hr:read")),
+):
+    from datetime import date as date_type
+
+    employee = db.get(Employee, employee_id)
+    if employee is None:
+        raise HTTPException(status_code=404, detail="الموظف غير موجود")
+    _ensure_org_access(current_user, employee.organization_id)
+
+    if period_start > period_end:
+        raise HTTPException(status_code=422, detail="بداية فترة الأجر يجب ألا تتجاوز نهايتها")
+
+    rules_record = db.get(PayrollRuleSetRecord, rule_set_id)
+    if rules_record is None or rules_record.status != "validated":
+        raise HTTPException(status_code=404, detail="مجموعة قواعد الأجور المعتمدة غير موجودة")
+    if rules_record.organization_id not in (None, employee.organization_id):
+        raise HTTPException(status_code=403, detail="مجموعة القواعد لا تخص مؤسسة الموظف")
+    if period_start < rules_record.effective_from or (
+        rules_record.effective_to is not None and period_end > rules_record.effective_to
+    ):
+        raise HTTPException(status_code=422, detail="مجموعة القواعد لا تغطي فترة كشف الراتب كاملة")
+
+    assignments = db.scalars(
+        select(EmployeePayComponent)
+        .where(
+            EmployeePayComponent.employee_id == employee_id,
+            EmployeePayComponent.effective_from <= period_end,
+            or_(
+                EmployeePayComponent.effective_to.is_(None),
+                EmployeePayComponent.effective_to >= period_start,
+            ),
+        )
+        .order_by(EmployeePayComponent.id)
+    ).all()
+
+    pay_items = []
+    preview_items = []
+    for assignment in assignments:
+        if assignment.effective_from > period_start or (
+            assignment.effective_to is not None and assignment.effective_to < period_end
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="يوجد عنصر أجر لا يغطي فترة الراتب كاملة؛ يجب تقسيم الفترة أو معالجة التناسب قبل الحساب",
+            )
+        component = db.get(PayComponent, assignment.pay_component_id)
+        if component is None or component.organization_id != employee.organization_id:
+            raise HTTPException(status_code=409, detail="تعذر التحقق من عنصر أجر مرتبط بالموظف")
+        pay_items.append(PayItem(
+            code=component.code,
+            label=component.name_ar,
+            amount=assignment.amount,
+            kind=component.kind,
+            taxable_for_irg=component.taxable_for_irg,
+            subject_to_social_security=component.subject_to_social_security,
+        ))
+        preview_items.append({
+            "component_code": component.code,
+            "component_name": component.name_ar,
+            "kind": component.kind,
+            "amount": assignment.amount,
+            "taxable_for_irg": component.taxable_for_irg,
+            "subject_to_social_security": component.subject_to_social_security,
+        })
+
+    try:
+        engine_rules = _build_engine_rules(
+            rules_record.calculation_config,
+            rules_record.code,
+            rules_record.version,
+            rules_record.effective_from,
+            rules_record.effective_to,
+        )
+        result = calculate_payroll(
+            PayrollInput(
+                employee_id=employee.id,
+                period_start=period_start,
+                period_end=period_end,
+                items=tuple(pay_items),
+            ),
+            engine_rules,
+        )
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail=f"تعذر حساب الراتب: {exc}") from exc
+
+    return {
+        "employee_id": employee.id,
+        "employee_code": employee.employee_code,
+        "employee_name": f"{employee.first_name_ar} {employee.last_name_ar}",
+        "period_start": period_start,
+        "period_end": period_end,
+        "rule_set_id": rules_record.id,
+        "rules_code": result.rules_code,
+        "rules_version": result.rules_version,
+        "currency": rules_record.currency,
+        "items": preview_items,
+        **{
+            field: getattr(result, field)
+            for field in (
+                "gross_earnings", "taxable_earnings", "social_security_base",
+                "employee_social_contribution", "employer_social_contribution",
+                "taxable_base", "income_tax_before_relief", "income_tax_relief",
+                "income_tax", "other_employee_deductions", "employer_extra_charges",
+                "net_payable", "total_employer_cost",
+            )
+        },
+    }
