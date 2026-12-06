@@ -2,7 +2,8 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import and_, or_, select
+from sqlalchemy import or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.auth_dependencies import get_current_active_user, require_permissions
@@ -220,7 +221,11 @@ def create_pay_component(
     _ensure_org_access(current_user, organization.id)
     component = PayComponent(**payload.model_dump())
     db.add(component)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="رمز عنصر الأجر مستخدم داخل المؤسسة") from exc
     db.add(AuditLog(
         user_id=current_user.id,
         organization_id=organization.id,
@@ -229,13 +234,7 @@ def create_pay_component(
         entity_id=str(component.id),
         details=f"إنشاء عنصر أجر {component.code} من النوع {component.kind}",
     ))
-    try:
-        db.commit()
-    except Exception as exc:
-        db.rollback()
-        if "UNIQUE constraint failed" in str(exc) or "uq_pay_component_org_code" in str(exc):
-            raise HTTPException(status_code=409, detail="رمز عنصر الأجر مستخدم داخل المؤسسة") from exc
-        raise
+    db.commit()
     db.refresh(component)
     return component
 
