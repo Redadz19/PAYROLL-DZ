@@ -166,6 +166,32 @@ class EmployeeAssignment(TimestampMixin, Base):
 
 
 
+class EmployeeDocument(TimestampMixin, Base):
+    """Private employee document metadata; file bytes live outside the public web root."""
+    __tablename__ = "employee_documents"
+    __table_args__ = (
+        CheckConstraint("expiry_date IS NULL OR issue_date IS NULL OR expiry_date >= issue_date",
+                        name="ck_employee_document_dates"),
+        CheckConstraint("size_bytes > 0", name="ck_employee_document_size_positive"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), nullable=False, index=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), nullable=False, index=True)
+    document_type: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
+    title: Mapped[str] = mapped_column(String(180), nullable=False)
+    original_filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    storage_key: Mapped[str] = mapped_column(String(80), unique=True, nullable=False)
+    content_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    checksum_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    issue_date: Mapped[date | None] = mapped_column(Date)
+    expiry_date: Mapped[date | None] = mapped_column(Date)
+    notes: Mapped[str | None] = mapped_column(String(1000))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    uploaded_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+
+
 class PayrollRuleSetRecord(TimestampMixin, Base):
     """Versioned, source-traceable payroll rules; draft values are never used for payroll."""
 
