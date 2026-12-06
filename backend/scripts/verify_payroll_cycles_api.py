@@ -478,6 +478,64 @@ with TestClient(app) as client:
     ).status_code == 403
 
 
+    # A payroll version with both statutory modules disabled must preserve gross pay and skip both declaration worksheets.
+    no_statutory_rule = client.post(
+        f"/api/v1/payroll/rules/{overtime_rule_id}/clone-modules",
+        headers=admin_headers,
+        json={
+            "version": "1.1",
+            "effective_from": "2026-12-01",
+            "effective_to": "2026-12-31",
+            "enable_social_security": False,
+            "enable_income_tax": False,
+        },
+    )
+    assert no_statutory_rule.status_code == 201, no_statutory_rule.text
+    no_statutory_rule_id = no_statutory_rule.json()["id"]
+    assert client.post(
+        f"/api/v1/payroll/rules/{no_statutory_rule_id}/validate",
+        headers=admin_headers,
+        json={"verification_note": "اختبار تكاملي لإيقاف الوحدتين؛ لا يمثل اعتماداً قانونياً."},
+    ).status_code == 200
+    december = client.post(
+        "/api/v1/payroll/periods",
+        json={"organization_id": org_id, "year": 2026, "month": 12},
+        headers=admin_headers,
+    )
+    assert december.status_code == 201, december.text
+    december_run = client.post(
+        f"/api/v1/payroll/periods/{december.json()['id']}/runs",
+        json={"rule_set_id": no_statutory_rule_id},
+        headers=admin_headers,
+    )
+    assert december_run.status_code == 201, december_run.text
+    december_run_id = december_run.json()["id"]
+    assert client.post(
+        f"/api/v1/payroll/runs/{december_run_id}/calculate", headers=admin_headers
+    ).status_code == 200
+    december_slips = client.get(
+        f"/api/v1/payroll/runs/{december_run_id}/payslips", headers=admin_headers
+    )
+    assert december_slips.status_code == 200, december_slips.text
+    december_totals = december_slips.json()[0]["totals_snapshot"]
+    assert december_totals["gross_earnings"] == "42000.00"
+    assert december_totals["social_security_base"] == "0.00"
+    assert december_totals["employee_social_contribution"] == "0.00"
+    assert december_totals["employer_social_contribution"] == "0.00"
+    assert december_totals["taxable_base"] == "0.00"
+    assert december_totals["income_tax"] == "0.00"
+    assert client.post(
+        f"/api/v1/payroll/runs/{december_run_id}/approve", headers=admin_headers
+    ).status_code == 200
+    assert client.get(
+        f"/api/v1/payroll/runs/{december_run_id}/declarations/social-security",
+        headers=admin_headers,
+    ).status_code == 409
+    assert client.get(
+        f"/api/v1/payroll/runs/{december_run_id}/declarations/income-tax",
+        headers=admin_headers,
+    ).status_code == 409
+
     # Fixed-30 proration: a full month remains the monthly amount; 15 eligible days use 15/30.
     with SessionLocal() as db:
         base_component = db.query(PayComponent).filter_by(code="BASE", organization_id=org_id).one()
