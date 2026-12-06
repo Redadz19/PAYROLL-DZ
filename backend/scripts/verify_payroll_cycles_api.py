@@ -1,5 +1,6 @@
 """Integration checks for monthly payroll runs, frozen payslips and closure."""
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 import sys
 
