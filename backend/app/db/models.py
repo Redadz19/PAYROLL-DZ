@@ -2,7 +2,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 
 from sqlalchemy import (
-    Boolean, CheckConstraint, Date, DateTime, ForeignKey, Integer, JSON, Numeric, String, Text, UniqueConstraint
+    Boolean, CheckConstraint, Date, DateTime, ForeignKey, Integer, JSON, Numeric, String, Text, Time, UniqueConstraint
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -355,6 +355,31 @@ class WorkCalendarException(TimestampMixin, Base):
 
 
 
+
+
+class WorkSchedule(TimestampMixin, Base):
+    """Organization default or employee-specific weekly schedule; weekdays use Python 0=Monday..6=Sunday."""
+    __tablename__ = "work_schedules"
+    __table_args__ = (
+        CheckConstraint("weekday BETWEEN 0 AND 6", name="ck_work_schedule_weekday"),
+        CheckConstraint("end_time > start_time", name="ck_work_schedule_time_range"),
+        CheckConstraint("break_minutes >= 0 AND break_minutes <= 600", name="ck_work_schedule_break"),
+        CheckConstraint("grace_period_minutes >= 0 AND grace_period_minutes <= 240", name="ck_work_schedule_grace"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), nullable=False, index=True)
+    employee_id: Mapped[int | None] = mapped_column(ForeignKey("employees.id"), index=True)
+    weekday: Mapped[int] = mapped_column(Integer, nullable=False)
+    start_time: Mapped[datetime.time] = mapped_column(Time, nullable=False)
+    end_time: Mapped[datetime.time] = mapped_column(Time, nullable=False)
+    break_minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    grace_period_minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    effective_from: Mapped[date] = mapped_column(Date, nullable=False)
+    effective_to: Mapped[date | None] = mapped_column(Date)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+
 class AttendanceRecord(TimestampMixin, Base):
     """Daily attendance facts; payroll deduction is controlled separately by the approved rules."""
     __tablename__ = "attendance_records"
@@ -370,6 +395,10 @@ class AttendanceRecord(TimestampMixin, Base):
     employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), nullable=False, index=True)
     work_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     status: Mapped[str] = mapped_column(String(30), nullable=False)
+    check_in_time: Mapped[datetime.time | None] = mapped_column(Time)
+    check_out_time: Mapped[datetime.time | None] = mapped_column(Time)
+    late_minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    early_leave_minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     worked_hours: Mapped[Decimal] = mapped_column(Numeric(6, 2), default=Decimal("0"), nullable=False)
     overtime_hours: Mapped[Decimal] = mapped_column(Numeric(6, 2), default=Decimal("0"), nullable=False)
     absence_days: Mapped[Decimal] = mapped_column(Numeric(3, 1), default=Decimal("0"), nullable=False)
