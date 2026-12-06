@@ -188,7 +188,8 @@ def punch_in(
         actual = datetime.combine(payload.work_date, payload.check_in_time)
         allowed = start + timedelta(minutes=schedule.grace_period_minutes)
         record.late_minutes = max(0, int((actual - allowed).total_seconds() // 60))
-    db.flush()\n    _audit(db, current_user, record, "punch_in")
+    db.flush()
+    _audit(db, current_user, record, "punch_in")
     db.commit()
     db.refresh(record)
     return record
@@ -222,7 +223,8 @@ def punch_out(
         scheduled_end = datetime.combine(record.work_date, schedule.end_time)
         record.early_leave_minutes = max(0, int((scheduled_end - finish).total_seconds() // 60))
         record.overtime_hours = Decimal(max(0, int((finish - scheduled_end).total_seconds() // 60))) / Decimal("60")
-    db.flush()\n    _audit(db, current_user, record, "punch_out")
+    db.flush()
+    _audit(db, current_user, record, "punch_out")
     db.commit()
     db.refresh(record)
     return record
