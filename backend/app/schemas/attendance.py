@@ -33,7 +33,9 @@ class AttendanceRecordCreate(BaseModel):
             raise ValueError("حالة الغياب الكامل تتطلب يوماً كاملاً")
         if self.status == "partial_absence" and self.absence_days != Decimal("0.5"):
             raise ValueError("الغياب الجزئي يساوي نصف يوم في هذا الإصدار")
-        if self.check_in_time and self.check_out_time and self.check_out_time <= self.check_in_time:\n            raise ValueError("وقت الخروج يجب أن يكون بعد وقت الدخول")\n        return self
+        if self.check_in_time and self.check_out_time and self.check_out_time <= self.check_in_time:
+            raise ValueError("وقت الخروج يجب أن يكون بعد وقت الدخول")
+        return self
 
 
 class AttendanceRecordUpdate(BaseModel):
