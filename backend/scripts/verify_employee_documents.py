@@ -17,6 +17,7 @@ with SessionLocal() as db:
     db.add_all([org, other]); db.flush()
     employee = Employee(organization_id=org.id, employee_code="DOC-1", first_name_ar="اختبار", last_name_ar="وثائق")
     db.add(employee)
+    db.flush()
     user = User(username="doc_admin", password_hash=hash_password("Doc-Admin-Password!"), organization_id=org.id, is_active=True, is_superuser=True)
     db.add(user)
     employee_id = employee.id
