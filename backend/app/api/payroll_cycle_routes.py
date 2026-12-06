@@ -247,7 +247,7 @@ def calculate_payroll_run(
             select(Employee).where(
                 Employee.organization_id == period.organization_id,
                 Employee.employment_status == "active",
-                (Employee.hire_date.is_(None)) | (Employee.hire_date <= period.period_start),
+                (Employee.hire_date.is_(None)) | (Employee.hire_date <= period.period_end),
             ).order_by(Employee.employee_code)
         ).all()
         if not employees:
