@@ -120,3 +120,38 @@ class EmployeePayComponentRead(BaseModel):
     notes: str | None
     created_at: datetime
     updated_at: datetime
+
+
+class PayrollPreviewLine(BaseModel):
+    component_code: str
+    component_name: str
+    kind: str
+    amount: Decimal
+    taxable_for_irg: bool
+    subject_to_social_security: bool
+
+
+class PayrollPreviewRead(BaseModel):
+    employee_id: int
+    employee_code: str
+    employee_name: str
+    period_start: date
+    period_end: date
+    rule_set_id: int
+    rules_code: str
+    rules_version: str
+    currency: str
+    items: list[PayrollPreviewLine]
+    gross_earnings: Decimal
+    taxable_earnings: Decimal
+    social_security_base: Decimal
+    employee_social_contribution: Decimal
+    employer_social_contribution: Decimal
+    taxable_base: Decimal
+    income_tax_before_relief: Decimal
+    income_tax_relief: Decimal
+    income_tax: Decimal
+    other_employee_deductions: Decimal
+    employer_extra_charges: Decimal
+    net_payable: Decimal
+    total_employer_cost: Decimal
