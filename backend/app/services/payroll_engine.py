@@ -59,6 +59,8 @@ class PayrollRuleSet:
     taxable_base_deduction: Decimal = ZERO
     tax_relief_percent: Decimal = ZERO
     tax_relief_cap: Decimal | None = None
+    enable_social_security: bool = True
+    enable_income_tax: bool = True
 
     def __post_init__(self) -> None:
         if not self.code.strip() or not self.version.strip():
@@ -166,29 +168,34 @@ def calculate_payroll(data: PayrollInput, rules: PayrollRuleSet) -> PayrollResul
     gross = money(sum((money(item.amount) for item in earnings), ZERO))
     taxable_earnings = money(sum(
         (money(item.amount) for item in earnings if item.taxable_for_irg), ZERO
-    ))
+    )) if rules.enable_income_tax else ZERO
     social_base_uncapped = sum(
         (money(item.amount) for item in earnings if item.subject_to_social_security), ZERO
-    )
+    ) if rules.enable_social_security else ZERO
     social_base = money(
         min(social_base_uncapped, rules.social_security_ceiling)
         if rules.social_security_ceiling is not None else social_base_uncapped
     )
 
-    employee_social = money(social_base * percentage(rules.employee_social_rate))
-    employer_social = money(social_base * percentage(rules.employer_social_rate))
+    employee_social = money(social_base * percentage(rules.employee_social_rate)) if rules.enable_social_security else ZERO
+    employer_social = money(social_base * percentage(rules.employer_social_rate)) if rules.enable_social_security else ZERO
 
     taxable_base = taxable_earnings
-    if rules.deduct_employee_social_from_tax_base:
-        taxable_base -= employee_social
-    taxable_base = money(max(ZERO, taxable_base - rules.taxable_base_deduction))
-
-    tax_before_relief = _progressive_tax(taxable_base, rules.tax_brackets)
-    relief = money(tax_before_relief * percentage(rules.tax_relief_percent))
-    if rules.tax_relief_cap is not None:
-        relief = min(relief, money(rules.tax_relief_cap))
-    relief = min(relief, tax_before_relief)
-    income_tax = money(max(ZERO, tax_before_relief - relief))
+    if rules.enable_income_tax:
+        if rules.deduct_employee_social_from_tax_base and rules.enable_social_security:
+            taxable_base -= employee_social
+        taxable_base = money(max(ZERO, taxable_base - rules.taxable_base_deduction))
+        tax_before_relief = _progressive_tax(taxable_base, rules.tax_brackets)
+        relief = money(tax_before_relief * percentage(rules.tax_relief_percent))
+        if rules.tax_relief_cap is not None:
+            relief = min(relief, money(rules.tax_relief_cap))
+        relief = min(relief, tax_before_relief)
+        income_tax = money(max(ZERO, tax_before_relief - relief))
+    else:
+        taxable_base = ZERO
+        tax_before_relief = ZERO
+        relief = ZERO
+        income_tax = ZERO
 
     other_deductions = money(sum((money(item.amount) for item in employee_deductions), ZERO))
     extra_employer_charges = money(sum((money(item.amount) for item in employer_charges), ZERO))
