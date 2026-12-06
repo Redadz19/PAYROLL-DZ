@@ -336,6 +336,8 @@ def calculate_payroll_run(
                 LeaveRequest.end_date >= period.period_start,
             ).order_by(LeaveRequest.start_date, LeaveRequest.id)).all()
             unpaid_leaves = [leave for leave in approved_leaves if not leave.is_paid]
+        if any(leave.start_date < period.period_start or leave.end_date > period.period_end for leave in unpaid_leaves):
+            raise ValueError("طلب رخصة غير مدفوعة يتجاوز حدود فترة الأجر؛ قسّم الطلب عند حد الفترة لتجنب احتساب الأيام مرتين")
             attendance_unpaid_days = sum(
                 (record.absence_days for record in attendance if not record.is_paid_absence),
                 Decimal("0"),
