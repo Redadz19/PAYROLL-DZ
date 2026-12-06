@@ -1,5 +1,5 @@
 """Leave request lifecycle with organization isolation and payroll-safe approval."""
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
