@@ -1,0 +1,70 @@
+name: Build PAYROLL-DZ Windows Desktop
+on:
+  push:
+    branches:
+      - feature/hr-platform-foundation
+    paths:
+      - "backend/**"
+      - "frontend/**"
+      - "desktop/**"
+      - ".github/workflows/windows-desktop.yml"
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm install
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build
+      - name: Install backend and packager
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller
+      - name: Bundle frontend into FastAPI
+        shell: pwsh
+        run: |
+          if (Test-Path backend/app/static) { Remove-Item backend/app/static -Recurse -Force }
+          New-Item -ItemType Directory -Path backend/app/static | Out-Null
+          Copy-Item frontend/dist/* backend/app/static/ -Recurse -Force
+      - name: Build Windows executable
+        working-directory: backend
+        run: pyinstaller --noconfirm --clean --onedir --windowed --name PAYROLL-DZ --paths . --add-data "app/static;app/static" --add-data "scripts/bootstrap_admin.py;scripts" --collect-all fastapi --collect-all starlette --collect-all uvicorn --collect-all sqlalchemy --collect-all alembic --collect-all pydantic --collect-all pydantic_settings --collect-all jose --collect-all pwdlib --collect-all argon2 --collect-all multipart --collect-all openpyxl ../desktop/launcher.py
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force release | Out-Null
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" desktop/PAYROLL-DZ.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: PAYROLL-DZ-Windows-Setup
+          path: release/PAYROLL-DZ-Setup-*.exe
+          if-no-files-found: error
+          retention-days: 30
+      - name: Publish prerelease download
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: desktop-${{ github.run_number }}
+          name: PAYROLL-DZ Windows Preview ${{ github.run_number }}
+          prerelease: true
+          files: release/PAYROLL-DZ-Setup-*.exe
