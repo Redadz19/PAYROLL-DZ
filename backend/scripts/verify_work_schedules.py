@@ -1,0 +1,109 @@
+"""Integration tests for weekly schedules, punch calculations and organization isolation."""
+from datetime import date
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from fastapi.testclient import TestClient
+
+from app.core.security import hash_password
+from app.db import models  # noqa: F401
+from app.db.models import Employee, Organization, Permission, Role, RolePermission, User, UserRole
+from app.db.session import Base, SessionLocal, engine
+from app.main import app
+
+Base.metadata.drop_all(bind=engine)
+Base.metadata.create_all(bind=engine)
+
+with SessionLocal() as db:
+    org_a = Organization(legal_name="Schedule Test Organization A")
+    org_b = Organization(legal_name="Schedule Test Organization B")
+    db.add_all([org_a, org_b])
+    db.flush()
+    employee_a = Employee(
+        organization_id=org_a.id, employee_code="SCH-A-001",
+        first_name_ar="أحمد", last_name_ar="دوام",
+    )
+    employee_b = Employee(
+        organization_id=org_b.id, employee_code="SCH-B-001",
+        first_name_ar="سليم", last_name_ar="دوام",
+    )
+    admin = User(
+        username="schedule_admin", password_hash=hash_password("Schedule-Admin-Password!"),
+        is_superuser=True, is_active=True,
+    )
+    reader = User(
+        username="schedule_reader", password_hash=hash_password("Schedule-Reader-Password!"),
+        organization_id=org_a.id, is_active=True,
+    )
+    read_perm = Permission(code="hr:read", description="Read HR")
+    write_perm = Permission(code="hr:write", description="Write HR")
+    role = Role(code="schedule_test_role", name_ar="إدارة الدوام")
+    db.add_all([employee_a, employee_b, admin, reader, read_perm, write_perm, role])
+    db.flush()
+    db.add_all([
+        RolePermission(role_id=role.id, permission_id=read_perm.id),
+        RolePermission(role_id=role.id, permission_id=write_perm.id),
+        UserRole(user_id=reader.id, role_id=role.id),
+    ])
+    org_a_id, org_b_id = org_a.id, org_b.id
+    employee_a_id, employee_b_id = employee_a.id, employee_b.id
+    db.commit()
+
+with TestClient(app) as client:
+    def login(username, password):
+        response = client.post("/api/v1/auth/token", data={"username": username, "password": password})
+        assert response.status_code == 200, response.text
+        return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+    admin_headers = login("schedule_admin", "Schedule-Admin-Password!")
+    reader_headers = login("schedule_reader", "Schedule-Reader-Password!")
+
+    # 2026-12-07 is Monday (weekday 0).
+    schedule_payload = {
+        "organization_id": org_a_id, "employee_id": None, "weekday": 0,
+        "start_time": "08:00:00", "end_time": "16:00:00",
+        "break_minutes": 60, "grace_period_minutes": 10,
+        "effective_from": "2026-01-01", "effective_to": None,
+    }
+    created = client.post("/api/v1/work-schedules", headers=admin_headers, json=schedule_payload)
+    assert created.status_code == 201, created.text
+    schedule_id = created.json()["id"]
+    assert client.post("/api/v1/work-schedules", headers=admin_headers, json=schedule_payload).status_code == 409
+    assert client.post("/api/v1/work-schedules", headers=reader_headers, json={
+        **schedule_payload, "organization_id": org_b_id,
+    }).status_code == 403
+
+    punch = client.post("/api/v1/attendance/punch-in", headers=admin_headers, json={
+        "employee_id": employee_a_id, "work_date": "2026-12-07", "check_in_time": "08:20:00",
+    })
+    assert punch.status_code == 201, punch.text
+    record = punch.json()
+    record_id = record["id"]
+    assert record["late_minutes"] == 10, record
+    assert client.post("/api/v1/attendance/punch-in", headers=admin_headers, json={
+        "employee_id": employee_a_id, "work_date": "2026-12-07", "check_in_time": "08:25:00",
+    }).status_code == 409
+
+    wrong_scope = client.post("/api/v1/attendance/punch-in", headers=reader_headers, json={
+        "employee_id": employee_b_id, "work_date": "2026-12-07", "check_in_time": "08:00:00",
+    })
+    assert wrong_scope.status_code == 403, wrong_scope.text
+
+    checkout = client.post(f"/api/v1/attendance/records/{record_id}/punch-out",
+                           headers=admin_headers, json={"check_out_time": "16:30:00"})
+    assert checkout.status_code == 200, checkout.text
+    result = checkout.json()
+    assert result["worked_hours"] == "7.17", result
+    assert result["overtime_hours"] == "0.50", result
+    assert result["early_leave_minutes"] == 0, result
+    assert client.post(f"/api/v1/attendance/records/{record_id}/punch-out",
+                       headers=admin_headers, json={"check_out_time": "16:45:00"}).status_code == 409
+
+    visible = client.get("/api/v1/work-schedules", headers=reader_headers, params={"organization_id": org_a_id})
+    assert visible.status_code == 200 and len(visible.json()) == 1, visible.text
+    forbidden = client.get("/api/v1/work-schedules", headers=reader_headers, params={"organization_id": org_b_id})
+    assert forbidden.status_code == 403, forbidden.text
+
+print("Weekly schedules, lateness, worked hours, overtime and tenant isolation passed.")
