@@ -324,4 +324,50 @@ with TestClient(app) as client:
     assert slip_three["attendance_snapshot"][0]["absence_days"] == "1.0"
     assert any(line["component_code_snapshot"] == "ABSENCE" for line in slip_three["lines"])
 
+    # Fixed-30 proration: a full month remains the monthly amount; 15 eligible days use 15/30.
+    with SessionLocal() as db:
+        employee_four = Employee(
+            organization_id=org_id, employee_code="CYCLE-004",
+            first_name_ar="موظف", last_name_ar="أساس ثلاثين",
+            hire_date=date(2026, 10, 16), employment_status="active",
+        )
+        db.add(employee_four)
+        db.flush()
+        db.add(EmployeePayComponent(
+            employee_id=employee_four.id, pay_component_id=base_component.id,
+            amount="30000.00", effective_from=date(2026, 10, 1), effective_to=None,
+        ))
+        fixed_rules = PayrollRuleSetRecord(
+            organization_id=org_id, code="CYCLE-FIXED30-TEST", version="1.0",
+            name_ar="قواعد أساس 30 اختبارية", effective_from=date(2026, 1, 1),
+            effective_to=date(2026, 12, 31), status="validated", currency="DZD",
+            calculation_config={
+                **CONFIG,
+                "proration_method": "fixed_30",
+                "absence_deduction_component_code": "ABSENCE",
+                "absence_deduction_basis_component_code": "BASE",
+                "absence_deduction_divisor": "fixed_30",
+            },
+            legal_sources=[{"title": "TEST ONLY", "issuing_authority": "TEST",
+                            "legal_reference": "TEST", "effective_date": "2026-01-01"}],
+            verification_note="اختبار آلي فقط، لا يمثل اعتماداً قانونياً.",
+        )
+        db.add(fixed_rules)
+        db.flush()
+        employee_four_id, fixed_rule_id = employee_four.id, fixed_rules.id
+        db.commit()
+    october = client.post(
+        "/api/v1/payroll/periods",
+        json={"organization_id": org_id, "year": 2026, "month": 10},
+        headers=admin_headers,
+    )
+    assert october.status_code == 201, october.text
+    fixed_preview = client.get(
+        f"/api/v1/payroll/employees/{employee_four_id}/preview",
+        params={"rule_set_id": fixed_rule_id, "period_start": "2026-10-01", "period_end": "2026-10-31"},
+        headers=admin_headers,
+    )
+    assert fixed_preview.status_code == 200, fixed_preview.text
+    assert str(fixed_preview.json()["gross_earnings"]) == "15000.00"
+
 print("Payroll cycles, immutable payslips, attendance, proration, absence deductions and rollback checks passed.")
