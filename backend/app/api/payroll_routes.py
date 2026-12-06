@@ -19,6 +19,16 @@ router = APIRouter(prefix="/payroll", tags=["payroll"])
 
 
 def _validate_cycle_config(config: dict) -> None:
+    for flag in ("enable_social_security", "enable_income_tax"):
+        if flag in config and not isinstance(config[flag], bool):
+            raise ValueError(f"{flag} يجب أن تكون قيمة منطقية true أو false")
+    if config.get("enable_social_security", True):
+        required_social = {"employee_social_rate", "employer_social_rate"}
+        missing_social = required_social.difference(config)
+        if missing_social:
+            raise ValueError("حقول الضمان الاجتماعي الناقصة: " + ", ".join(sorted(missing_social)))
+    if config.get("enable_income_tax", True) and "tax_brackets" not in config:
+        raise ValueError("يجب تحديد شرائح ضريبة الدخل عند تفعيل IRG")
     proration_method = config.get("proration_method", "none")
     if proration_method not in {"none", "calendar_days", "fixed_30", "scheduled_workdays"}:
         raise ValueError("proration_method غير مدعوم")
@@ -103,9 +113,14 @@ def _calculate_overtime_payment(config, attendance, prorated_by_code, components
 
 
 def _build_engine_rules(config: dict, code: str, version: str, start, end):
-    required = {
-        "employee_social_rate", "employer_social_rate", "tax_brackets"
-    }
+    enable_social_security = config.get("enable_social_security", True)
+    enable_income_tax = config.get("enable_income_tax", True)
+    _validate_cycle_config(config)
+    required = set()
+    if enable_social_security:
+        required.update({"employee_social_rate", "employer_social_rate"})
+    if enable_income_tax:
+        required.add("tax_brackets")
     missing = required.difference(config)
     if missing:
         raise ValueError("حقول إعداد الحساب الناقصة: " + ", ".join(sorted(missing)))
@@ -122,21 +137,25 @@ def _build_engine_rules(config: dict, code: str, version: str, start, end):
             upper=dec(item["upper"]) if item.get("upper") is not None else None,
             rate_percent=dec(item["rate_percent"]),
         )
-        for item in config["tax_brackets"]
+        for item in (config.get("tax_brackets", []) if enable_income_tax else [])
     )
+    if not enable_income_tax:
+        brackets = (TaxBracket(lower=Decimal("0"), upper=None, rate_percent=Decimal("0")),)
     return PayrollRuleSet(
         code=code,
         version=version,
         effective_from=start,
         effective_to=end,
-        employee_social_rate=dec(config["employee_social_rate"]),
-        employer_social_rate=dec(config["employer_social_rate"]),
-        social_security_ceiling=dec(config["social_security_ceiling"]) if config.get("social_security_ceiling") is not None else None,
+        employee_social_rate=dec(config.get("employee_social_rate", 0)) if enable_social_security else Decimal("0"),
+        employer_social_rate=dec(config.get("employer_social_rate", 0)) if enable_social_security else Decimal("0"),
+        social_security_ceiling=dec(config["social_security_ceiling"]) if enable_social_security and config.get("social_security_ceiling") is not None else None,
         tax_brackets=brackets,
         deduct_employee_social_from_tax_base=bool(config.get("deduct_employee_social_from_tax_base", True)),
-        taxable_base_deduction=dec(config.get("taxable_base_deduction", 0)),
-        tax_relief_percent=dec(config.get("tax_relief_percent", 0)),
-        tax_relief_cap=dec(config["tax_relief_cap"]) if config.get("tax_relief_cap") is not None else None,
+        taxable_base_deduction=dec(config.get("taxable_base_deduction", 0)) if enable_income_tax else Decimal("0"),
+        tax_relief_percent=dec(config.get("tax_relief_percent", 0)) if enable_income_tax else Decimal("0"),
+        tax_relief_cap=dec(config["tax_relief_cap"]) if enable_income_tax and config.get("tax_relief_cap") is not None else None,
+        enable_social_security=enable_social_security,
+        enable_income_tax=enable_income_tax,
     )
 
 
