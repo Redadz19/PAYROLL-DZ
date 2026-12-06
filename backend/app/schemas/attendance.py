@@ -27,8 +27,8 @@ class AttendanceRecordCreate(BaseModel):
             raise ValueError("قيمة الغياب يجب أن تكون 0 أو 0.5 أو 1")
         if self.absence_days > 0 and self.status not in {"absent", "partial_absence"}:
             raise ValueError("أيام الغياب لا تسجل إلا لحالة غياب كلي أو جزئي")
-        if self.status == "absent" and self.absence_days == 0:
-            raise ValueError("يجب تحديد يوم الغياب الكامل أو الجزئي")
+        if self.status == "absent" and self.absence_days != Decimal("1"):
+            raise ValueError("حالة الغياب الكامل تتطلب يوماً كاملاً")
         if self.status == "partial_absence" and self.absence_days != Decimal("0.5"):
             raise ValueError("الغياب الجزئي يساوي نصف يوم في هذا الإصدار")
         return self
