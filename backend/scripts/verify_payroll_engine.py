@@ -77,4 +77,46 @@ try:
 except ValueError:
     pass
 
+
+# Each statutory module can be disabled independently without changing gross pay.
+social_off_rules = PayrollRuleSet(
+    code="SOCIAL-OFF", version="1", effective_from=date(2026, 1, 1),
+    effective_to=date(2026, 12, 31), employee_social_rate=Decimal("0"),
+    employer_social_rate=Decimal("0"), social_security_ceiling=None,
+    tax_brackets=rules.tax_brackets, enable_social_security=False,
+)
+social_off = calculate_payroll(payload, social_off_rules)
+assert social_off.gross_earnings == result.gross_earnings
+assert social_off.social_security_base == Decimal("0.00")
+assert social_off.employee_social_contribution == Decimal("0.00")
+assert social_off.employer_social_contribution == Decimal("0.00")
+assert social_off.income_tax > Decimal("0.00")
+
+tax_off_rules = PayrollRuleSet(
+    code="TAX-OFF", version="1", effective_from=date(2026, 1, 1),
+    effective_to=date(2026, 12, 31), employee_social_rate=Decimal("9"),
+    employer_social_rate=Decimal("25"), social_security_ceiling=Decimal("30000"),
+    tax_brackets=rules.tax_brackets, enable_income_tax=False,
+)
+tax_off = calculate_payroll(payload, tax_off_rules)
+assert tax_off.gross_earnings == result.gross_earnings
+assert tax_off.employee_social_contribution == result.employee_social_contribution
+assert tax_off.taxable_earnings == Decimal("0.00")
+assert tax_off.taxable_base == Decimal("0.00")
+assert tax_off.income_tax_before_relief == Decimal("0.00")
+assert tax_off.income_tax_relief == Decimal("0.00")
+assert tax_off.income_tax == Decimal("0.00")
+
+both_off_rules = PayrollRuleSet(
+    code="BOTH-OFF", version="1", effective_from=date(2026, 1, 1),
+    effective_to=date(2026, 12, 31), employee_social_rate=Decimal("0"),
+    employer_social_rate=Decimal("0"), social_security_ceiling=None,
+    tax_brackets=(TaxBracket(Decimal("0"), None, Decimal("0")),),
+    enable_social_security=False, enable_income_tax=False,
+)
+both_off = calculate_payroll(payload, both_off_rules)
+assert both_off.gross_earnings == result.gross_earnings
+assert both_off.net_payable == Decimal("41000.00")
+assert both_off.total_employer_cost == Decimal("42500.00")
+
 print("Payroll engine checks passed.")
