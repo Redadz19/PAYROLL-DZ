@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Literal
 
@@ -15,6 +15,8 @@ class AttendanceRecordCreate(BaseModel):
     employee_id: int
     work_date: date
     status: AttendanceStatus
+    check_in_time: time | None = None
+    check_out_time: time | None = None
     worked_hours: Decimal = Field(default=Decimal("0"), ge=0, le=24, max_digits=6, decimal_places=2)
     overtime_hours: Decimal = Field(default=Decimal("0"), ge=0, le=24, max_digits=6, decimal_places=2)
     absence_days: Decimal = Field(default=Decimal("0"), ge=0, le=1, max_digits=3, decimal_places=1)
@@ -31,11 +33,13 @@ class AttendanceRecordCreate(BaseModel):
             raise ValueError("حالة الغياب الكامل تتطلب يوماً كاملاً")
         if self.status == "partial_absence" and self.absence_days != Decimal("0.5"):
             raise ValueError("الغياب الجزئي يساوي نصف يوم في هذا الإصدار")
-        return self
+        if self.check_in_time and self.check_out_time and self.check_out_time <= self.check_in_time:\n            raise ValueError("وقت الخروج يجب أن يكون بعد وقت الدخول")\n        return self
 
 
 class AttendanceRecordUpdate(BaseModel):
     status: AttendanceStatus | None = None
+    check_in_time: time | None = None
+    check_out_time: time | None = None
     worked_hours: Decimal | None = Field(default=None, ge=0, le=24, max_digits=6, decimal_places=2)
     overtime_hours: Decimal | None = Field(default=None, ge=0, le=24, max_digits=6, decimal_places=2)
     absence_days: Decimal | None = Field(default=None, ge=0, le=1, max_digits=3, decimal_places=1)
@@ -51,6 +55,10 @@ class AttendanceRecordRead(BaseModel):
     employee_id: int
     work_date: date
     status: str
+    check_in_time: time | None
+    check_out_time: time | None
+    late_minutes: int
+    early_leave_minutes: int
     worked_hours: Decimal
     overtime_hours: Decimal
     absence_days: Decimal
@@ -59,3 +67,41 @@ class AttendanceRecordRead(BaseModel):
     entered_by_user_id: int | None
     created_at: datetime
     updated_at: datetime
+
+
+class WorkScheduleCreate(BaseModel):
+    organization_id: int
+    employee_id: int | None = None
+    weekday: int = Field(ge=0, le=6)
+    start_time: time
+    end_time: time
+    break_minutes: int = Field(default=0, ge=0, le=600)
+    grace_period_minutes: int = Field(default=0, ge=0, le=240)
+    effective_from: date
+    effective_to: date | None = None
+
+    @model_validator(mode="after")
+    def validate_schedule(self):
+        if self.end_time <= self.start_time:
+            raise ValueError("وقت نهاية الدوام يجب أن يكون بعد بدايته")
+        if self.effective_to and self.effective_to < self.effective_from:
+            raise ValueError("تاريخ نهاية سريان الجدول يسبق بدايته")
+        return self
+
+
+class WorkScheduleRead(WorkScheduleCreate):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class PunchInRequest(BaseModel):
+    employee_id: int
+    work_date: date
+    check_in_time: time
+
+
+class PunchOutRequest(BaseModel):
+    check_out_time: time
