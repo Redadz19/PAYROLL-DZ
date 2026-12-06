@@ -72,6 +72,8 @@ def _proration_factor(start, end, period_start, period_end, method, rest_weekday
     if overlap_end < overlap_start:
         return Decimal("0")
     full_coverage = overlap_start == period_start and overlap_end == period_end
+    if full_coverage:
+        return Decimal("1")
     if method == "none":
         if not full_coverage:
             raise ValueError("يوجد عنصر أجر لا يغطي الشهر كاملاً؛ اختر طريقة تناسب زمني معتمدة في مجموعة القواعد")
@@ -80,8 +82,7 @@ def _proration_factor(start, end, period_start, period_end, method, rest_weekday
         denominator = Decimal((period_end - period_start).days + 1)
         numerator = Decimal((overlap_end - overlap_start).days + 1)
     elif method == "fixed_30":
-        month_days = Decimal((period_end - period_start).days + 1)
-        numerator = Decimal("30") * Decimal((overlap_end - overlap_start).days + 1) / month_days
+        numerator = Decimal((overlap_end - overlap_start).days + 1)
         denominator = Decimal("30")
     elif method == "scheduled_workdays":
         denominator = Decimal(_scheduled_days(period_start, period_end, rest_weekdays))
