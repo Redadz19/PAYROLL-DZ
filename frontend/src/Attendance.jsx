@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Clock3, Plus, RefreshCw, Save, LoaderCircle, Search } from "lucide-react";
+import { Clock3, Plus, RefreshCw, Save, LoaderCircle, Search, FileDown, Upload } from "lucide-react";
 
 const statuses = [
   ["present","حاضر"],["absent","غائب"],["partial_absence","غياب نصف يوم"],
@@ -28,7 +28,7 @@ export default function Attendance({ token, profile, apiRequest }) {
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
   const [importFile,setImportFile]=useState(null);
-  const [importPreview,setImportPreview]=useState(null);
+  const [importPreview,setImportPreview]=useState(null);\n  const [templateMonth,setTemplateMonth]=useState(`${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,"0")}`);
   const canWrite=profile.is_superuser||profile.permissions?.includes("hr:write");
 
   async function loadSchedules(org=organizationId) {
@@ -148,7 +148,22 @@ export default function Attendance({ token, profile, apiRequest }) {
     finally{setBusy(false);}
   }
 
-  function localDateTime(){
+
+  async function downloadTemplate(){
+    if(!organizationId||!templateMonth)return;
+    setBusy(true);setError("");setNotice("");
+    try{
+      const [year,month]=templateMonth.split("-").map(Number);
+      const blob=await apiRequest(`/attendance/import/template?organization_id=${organizationId}&year=${year}&month=${month}`,token,{responseType:"blob"});
+      const url=URL.createObjectURL(blob);
+      const link=document.createElement("a");
+      link.href=url;link.download=`attendance-template-${templateMonth}.xlsx`;
+      document.body.appendChild(link);link.click();link.remove();URL.revokeObjectURL(url);
+      setNotice("تم تنزيل نموذج الحضور والغياب. بعد تعبئته يمكنك رفعه من هذه الصفحة.");
+    }catch(e){setError(e.message);}
+    finally{setBusy(false);}
+  }
+\n  function localDateTime(){
     const now=new Date();
     const pad=n=>String(n).padStart(2,"0");
     return {work_date:`${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}`,
