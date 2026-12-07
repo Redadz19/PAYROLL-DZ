@@ -218,7 +218,7 @@ def commit_attendance_import(
     keys, records = set(), []
     for row in payload.rows:
         employee = db.get(Employee, row.employee_id)
-        if employee is None or employee.organization_id != payload.organization_id or employee.employee_code != row.employee_code:
+        if employee is None or employee.organization_id != payload.organization_id or employee.employee_code.strip().casefold() != row.employee_code.strip().casefold():
             raise HTTPException(status_code=422, detail="بيانات الموظف لا تطابق المؤسسة أو رمز الموظف")
         key = (row.employee_id, row.work_date)
         if key in keys:
@@ -317,8 +317,16 @@ def download_attendance_template(
         )
     ).all())
     # Default workweek: Sunday–Thursday. Existing records are omitted to avoid duplicate imports.
-    workdays = [date(year, month, day) for day in range(1, last_day + 1)
-                if date(year, month, day).weekday() not in (4, 5)]
+    workdays = []
+    for day_number in range(1, last_day + 1):
+        workday = date(year, month, day_number)
+        if workday.weekday() in (4, 5):
+            continue
+        try:
+            _ensure_unlocked(db, organization_id, workday)
+        except ValueError:
+            continue
+        workdays.append(workday)
     pending = [(employee, day) for employee in employees for day in workdays
                if (employee.id, day) not in existing]
     if len(pending) > MAX_ROWS:
