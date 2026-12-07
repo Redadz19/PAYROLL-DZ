@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { Wallet, Plus, RefreshCw, Calculator, CheckCircle2, Lock, FileText, Printer, LoaderCircle, CalendarDays, Download, ClipboardList } from "lucide-react";
 
 const money = (value, currency = "DZD") => new Intl.NumberFormat("ar-DZ", {
@@ -351,8 +351,8 @@ export default function Payroll({ token, profile, apiRequest, apiBase = "" }) {
       {selectedRun.status!=="draft" && <div className="payroll-summary-grid">{summaryCards.map(([label,value])=><div key={label}><small>{label}</small><b>{money(value, selectedRun.rule_snapshot?.currency || "DZD")}</b></div>)}</div>}
       <div className="payroll-panel-head slips-head"><div><UsersIcon/><span><b>كشوف الموظفين</b><small>{slipCount} كشف راتب محفوظ</small></span></div><button className="secondary-action" onClick={()=>window.print()} disabled={!slipCount}><Printer size={15}/> طباعة الصفحة</button></div>
       <div className="payroll-table-wrap"><table className="payroll-table"><thead><tr><th>الموظف</th><th>الأجر الخام</th>{socialEnabled&&<th>اشتراك العامل</th>}{taxEnabled&&<th>ضريبة الدخل</th>}<th>اقتطاعات أخرى</th><th>الصافي المستحق</th><th>الكشف</th></tr></thead><tbody>
-        {slips.map(s=><>
-          <tr key={s.id}><td><b>{s.employee_name_snapshot}</b><small>{s.employee_code_snapshot}</small></td><td>{money(s.totals_snapshot.gross_earnings,s.currency)}</td>{socialEnabled&&<td>{money(s.totals_snapshot.employee_social_contribution,s.currency)}</td>}{taxEnabled&&<td>{money(s.totals_snapshot.income_tax,s.currency)}</td>}<td>{money(s.totals_snapshot.other_employee_deductions,s.currency)}</td><td className="net-value">{money(s.totals_snapshot.net_payable,s.currency)}</td><td><button className="slip-detail-button" onClick={()=>setExpandedSlipId(expandedSlipId===s.id?null:s.id)}>{expandedSlipId===s.id?"إخفاء":"عرض التفاصيل"}</button></td></tr>
+        {slips.map(s=><Fragment key={s.id}>
+          <tr><td><b>{s.employee_name_snapshot}</b><small>{s.employee_code_snapshot}</small></td><td>{money(s.totals_snapshot.gross_earnings,s.currency)}</td>{socialEnabled&&<td>{money(s.totals_snapshot.employee_social_contribution,s.currency)}</td>}{taxEnabled&&<td>{money(s.totals_snapshot.income_tax,s.currency)}</td>}<td>{money(s.totals_snapshot.other_employee_deductions,s.currency)}</td><td className="net-value">{money(s.totals_snapshot.net_payable,s.currency)}</td><td><button className="slip-detail-button" onClick={()=>setExpandedSlipId(expandedSlipId===s.id?null:s.id)}>{expandedSlipId===s.id?"إخفاء":"عرض التفاصيل"}</button></td></tr>
           {expandedSlipId===s.id && <tr key={`${s.id}-details`}><td colSpan={5 + Number(socialEnabled) + Number(taxEnabled)}><div className="slip-detail-panel">
             <div className="slip-detail-heading"><b>كشف راتب تفصيلي · {s.employee_name_snapshot}</b><button className="secondary-action" onClick={()=>setPrintSlipId(s.id)}><Printer size={14}/> طباعة الكشف</button></div>
             <div className="slip-detail-meta"><span>الفترة: {s.period_start} إلى {s.period_end}</span><span>رقم الموظف: {s.employee_code_snapshot}</span><span>القواعد: {s.rules_code_snapshot} · {s.rules_version_snapshot}</span></div>
@@ -371,7 +371,7 @@ export default function Payroll({ token, profile, apiRequest, apiBase = "" }) {
               <span>تكلفة المستخدم <b>{money(s.totals_snapshot.total_employer_cost,s.currency)}</b></span>
             </div>
           </div></td></tr>}
-        </>)}
+        </Fragment>)}
         {!slips.length && <tr><td colSpan={5 + Number(socialEnabled) + Number(taxEnabled)} className="table-empty">لا توجد كشوف محفوظة. أنشئ التشغيل ثم نفّذ الحساب.</td></tr>}
       </tbody></table></div>
       {printSlipId && (()=>{const s=slips.find(item=>item.id===printSlipId);return s?<div id="payslip-print-area" dir="rtl">
