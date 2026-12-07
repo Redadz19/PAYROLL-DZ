@@ -219,3 +219,34 @@
 
 
 .salary-guidance { grid-column: 1 / -1; margin: 0; color: #64748b; font-size: 12px; line-height: 1.7; }
+
+
+/* Detailed employee payslips */
+.slip-detail-button { border: 1px solid #cbd8e8; border-radius: 7px; background: #f7faff; color: #24558a; padding: 7px 10px; cursor: pointer; white-space: nowrap; font: inherit; font-size: 12px; }
+.slip-detail-panel { padding: 18px; border: 1px solid #dce5f0; border-radius: 10px; background: #f8fafc; min-width: 620px; }
+.slip-detail-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; color: #203653; }
+.slip-detail-meta { display: flex; flex-wrap: wrap; gap: 10px 22px; margin-bottom: 14px; color: #64748b; font-size: 12px; }
+.slip-lines-table { width: 100%; border-collapse: collapse; background: #fff; font-size: 12px; }
+.slip-lines-table th, .slip-lines-table td { padding: 9px 10px; border: 1px solid #e2e8f0; text-align: right; }
+.slip-lines-table th { background: #eef3f9; color: #475569; font-weight: 700; }
+.slip-lines-table td small { display: block; color: #94a3b8; margin-top: 3px; }
+.slip-detail-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 9px; margin-top: 14px; }
+.slip-detail-totals span { display: flex; flex-direction: column; gap: 5px; padding: 10px 12px; border: 1px solid #e2e8f0; border-radius: 8px; background: #fff; color: #64748b; font-size: 11px; }
+.slip-detail-totals b { color: #1e293b; font-size: 14px; }
+.slip-detail-totals .slip-net { border-color: #a9c5e6; background: #eff6ff; }
+.slip-detail-totals .slip-net b { color: #174b83; font-size: 17px; }
+#payslip-print-area { display: none; }
+@media print {
+  @page { size: A4 portrait; margin: 16mm; }
+  body * { visibility: hidden !important; }
+  #payslip-print-area, #payslip-print-area * { visibility: visible !important; }
+  #payslip-print-area { display: block !important; position: absolute; inset: 0; width: 100%; color: #111827; background: #fff; font-family: Arial, sans-serif; direction: rtl; }
+  #payslip-print-area h1 { text-align: center; font-size: 24px; margin: 0 0 18px; }
+  #payslip-print-area h2 { font-size: 18px; margin: 12px 0; }
+  #payslip-print-area h3 { font-size: 15px; margin-top: 22px; }
+  #payslip-print-area p { font-size: 12px; margin: 8px 0; }
+  #payslip-print-area table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 11px; }
+  #payslip-print-area th, #payslip-print-area td { border: 1px solid #cbd5e1; padding: 8px; text-align: right; }
+  #payslip-print-area th { background: #f1f5f9 !important; }
+  #payslip-print-area footer { margin-top: 32px; padding-top: 10px; border-top: 1px solid #cbd5e1; color: #64748b; font-size: 10px; }
+}
