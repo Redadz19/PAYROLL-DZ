@@ -408,7 +408,7 @@ with TestClient(app) as client:
     assert str(leave_preview.json()["other_employee_deductions"]) == "1000.00"
     assert any(item["component_code"] == "ABSENCE" for item in leave_preview.json()["items"])
     leave_attendance = leave_preview.json()["attendance_summary"]
-    assert str(leave_attendance["unpaid_absence_days"]) == "1"
+    assert Decimal(str(leave_attendance["unpaid_absence_days"])) == Decimal("1")
     assert leave_attendance["approved_unpaid_leaves_count"] == 1
 
     preview = client.get(
