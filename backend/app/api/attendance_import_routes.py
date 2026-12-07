@@ -281,3 +281,97 @@ def commit_attendance_import(
         db.rollback()
         raise HTTPException(status_code=409, detail="تعارض في السجلات: يوجد حضور محفوظ لنفس الموظف والتاريخ") from exc
     return {"created_count": len(records), "message": "تم استيراد سجلات الحضور. الساعات الإضافية تنتظر الاعتماد."}
+
+
+@router.get("/template")
+def download_attendance_template(
+    organization_id: int,
+    year: int,
+    month: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("hr:read")),
+):
+    """Download a monthly Excel sheet prefilled with active employees and working dates."""
+    from calendar import monthrange
+    from io import BytesIO
+    from fastapi.responses import StreamingResponse
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter
+
+    _access(current_user, organization_id)
+    if year < 2000 or year > 2100 or month < 1 or month > 12:
+        raise HTTPException(status_code=422, detail="السنة أو الشهر غير صالح")
+
+    employees = db.scalars(
+        select(Employee).where(
+            Employee.organization_id == organization_id,
+            Employee.employment_status == "active",
+        ).order_by(Employee.employee_code.asc())
+    ).all()
+    last_day = monthrange(year, month)[1]
+    existing = set(db.execute(
+        select(AttendanceRecord.employee_id, AttendanceRecord.work_date).where(
+            AttendanceRecord.organization_id == organization_id,
+            AttendanceRecord.work_date >= date(year, month, 1),
+            AttendanceRecord.work_date <= date(year, month, last_day),
+        )
+    ).all())
+    # Default workweek: Sunday–Thursday. Existing records are omitted to avoid duplicate imports.
+    workdays = [date(year, month, day) for day in range(1, last_day + 1)
+                if date(year, month, day).weekday() not in (4, 5)]
+    pending = [(employee, day) for employee in employees for day in workdays
+               if (employee.id, day) not in existing]
+    if len(pending) > MAX_ROWS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"النموذج يتضمن {len(pending)} سطراً؛ الحد الأقصى {MAX_ROWS}. نزّل النموذج على فترات أقصر.",
+        )
+
+    workbook = load_workbook if False else None
+    from openpyxl import Workbook
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "الحضور والغياب"
+    headers = ["employee_code", "employee_name", "work_date", "check_in_time",
+               "check_out_time", "status", "absence_days", "is_paid_absence", "notes"]
+    sheet.append(headers)
+    for employee, day in pending:
+        sheet.append([
+            employee.employee_code,
+            f"{employee.first_name_ar or ''} {employee.last_name_ar or ''}".strip(),
+            day.isoformat(), None, None, "present", 0, "true", None,
+        ])
+    sheet.freeze_panes = "A2"
+    sheet.auto_filter.ref = sheet.dimensions
+    widths = [18, 30, 16, 18, 18, 20, 16, 18, 35]
+    for index, width in enumerate(widths, start=1):
+        sheet.column_dimensions[get_column_letter(index)].width = width
+    for cell in sheet[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="1769AA")
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+    for row in sheet.iter_rows(min_row=2):
+        for cell in row:
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+    instructions = book.create_sheet("تعليمات")
+    instructions.append(["تعليمات تعبئة نموذج الحضور والغياب"])
+    instructions.append(["لا تحذف employee_code أو work_date أو تغيّر أسماء الأعمدة في الورقة الأولى."])
+    instructions.append(["عدّل status إلى present أو absent أو partial_absence أو sick_leave أو annual_leave أو other_leave أو rest_day أو holiday."])
+    instructions.append(["أدخل وقت الدخول والخروج بصيغة HH:MM، واتركهما فارغين عند عدم توفرهما."])
+    instructions.append(["أيام الغياب: 1 للغياب الكامل، و0.5 لنصف يوم، و0 للحضور."])
+    instructions.append(["is_paid_absence: true للغياب المدفوع أو false لغير المدفوع."])
+    instructions.append(["السجلات الموجودة مسبقاً غير مدرجة في النموذج."])
+    instructions.column_dimensions["A"].width = 110
+    for cell in instructions["A"]:
+        cell.alignment = Alignment(wrap_text=True, vertical="center")
+    instructions["A1"].font = Font(bold=True, color="FFFFFF")
+    instructions["A1"].fill = PatternFill("solid", fgColor="1769AA")
+    output = BytesIO()
+    book.save(output)
+    output.seek(0)
+    filename = f"attendance-template-{year}-{month:02d}.xlsx"
+    return StreamingResponse(
+        output,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
