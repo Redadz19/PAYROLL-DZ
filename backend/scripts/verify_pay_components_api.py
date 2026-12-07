@@ -202,7 +202,7 @@ with TestClient(app) as client:
     partial_assignment = {
         "pay_component_id": component_id,
         "amount": "5000.00",
-        "effective_from": "2026-08-01",
+        "effective_from": "2026-07-01",
         "effective_to": "2026-08-15",
     }
     # The overlapping assignment is correctly rejected before it can alter the preview.
@@ -211,5 +211,16 @@ with TestClient(app) as client:
         json=partial_assignment,
         headers=admin_headers,
     ).status_code == 409
+
+    next_assignment = {
+        **partial_assignment,
+        "effective_from": "2026-08-01",
+    }
+    next_assigned = client.post(
+        f"/api/v1/payroll/employees/{employee_id}/components",
+        json=next_assignment,
+        headers=admin_headers,
+    )
+    assert next_assigned.status_code == 201, next_assigned.text
 
 print("Pay component catalog, tenant isolation, effective dating and payroll preview checks passed.")
