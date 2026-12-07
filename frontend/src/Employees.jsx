@@ -169,7 +169,6 @@ export default function Employees({ token, profile, apiRequest }) {
         item.pay_component_id === componentId &&
         (!item.effective_to || item.effective_to >= salaryStart)
       );
-      const closedIds = new Set();
       for (const previous of assignmentsToClose) {
         if (previous.effective_from > previousEnd) {
           throw new Error("تاريخ بداية الأجر الجديد يتعارض مع إسناد سابق. راجع تواريخ السريان أولاً.");
@@ -178,7 +177,6 @@ export default function Employees({ token, profile, apiRequest }) {
           method: "PATCH",
           body: JSON.stringify({ effective_to: previousEnd })
         });
-        closedIds.add(closed.id);
         setSalaryAssignments(rows => rows.map(item => item.id === closed.id ? { ...item, effective_to: previousEnd } : item));
       }
       const created = await apiRequest(`/payroll/employees/${salaryEmployee.id}/components`, token, {
