@@ -122,6 +122,10 @@ class EmployeePayComponentCreate(BaseModel):
         return self
 
 
+class EmployeePayComponentClose(BaseModel):
+    effective_to: date
+
+
 class EmployeePayComponentRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
