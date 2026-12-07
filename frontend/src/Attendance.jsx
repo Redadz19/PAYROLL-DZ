@@ -27,6 +27,8 @@ export default function Attendance({ token, profile, apiRequest }) {
   const [loading,setLoading]=useState(true);
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
+  const [importFile,setImportFile]=useState(null);
+  const [importPreview,setImportPreview]=useState(null);
   const canWrite=profile.is_superuser||profile.permissions?.includes("hr:write");
 
   async function loadSchedules(org=organizationId) {
@@ -118,6 +120,33 @@ export default function Attendance({ token, profile, apiRequest }) {
     finally{setBusy(false);}
   }
 
+
+  async function previewImport(event){
+    event.preventDefault();
+    if(!importFile||!organizationId)return;
+    setBusy(true);setError("");setNotice("");setImportPreview(null);
+    try{
+      const body=new FormData();body.append("file",importFile);
+      const result=await apiRequest(`/attendance/import/preview?organization_id=${organizationId}`,token,{method:"POST",body});
+      setImportPreview(result);
+      setNotice(`تمت معاينة الملف: ${result.valid_count} سجل صالح و${result.invalid_count} سجل يحتاج إلى تصحيح.`);
+    }catch(e){setError(e.message);}
+    finally{setBusy(false);}
+  }
+
+  async function commitImport(){
+    if(!importPreview?.valid_rows?.length)return;
+    setBusy(true);setError("");setNotice("");
+    try{
+      const result=await apiRequest("/attendance/import/commit",token,{method:"POST",body:JSON.stringify({
+        organization_id:Number(organizationId),rows:importPreview.valid_rows
+      })});
+      setNotice(`تم استيراد ${result.created_count} سجل حضور. الساعات الإضافية تنتظر الاعتماد.`);
+      setImportPreview(null);setImportFile(null);
+      await loadRows();
+    }catch(e){setError(e.message);}
+    finally{setBusy(false);}
+  }
 
   function localDateTime(){
     const now=new Date();
