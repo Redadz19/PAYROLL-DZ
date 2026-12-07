@@ -28,7 +28,9 @@ export default function Attendance({ token, profile, apiRequest }) {
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
   const [importFile,setImportFile]=useState(null);
-  const [importPreview,setImportPreview]=useState(null);\n  const [templateMonth,setTemplateMonth]=useState(`${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,"0")}`);\n  const [templateEmployeeId,setTemplateEmployeeId]=useState("");
+  const [importPreview,setImportPreview]=useState(null);
+  const [templateMonth,setTemplateMonth]=useState(`${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,"0")}`);
+  const [templateEmployeeId,setTemplateEmployeeId]=useState("");
   const canWrite=profile.is_superuser||profile.permissions?.includes("hr:write");
 
   async function loadSchedules(org=organizationId) {
@@ -154,7 +156,8 @@ export default function Attendance({ token, profile, apiRequest }) {
     setBusy(true);setError("");setNotice("");
     try{
       const [year,month]=templateMonth.split("-").map(Number);
-      const employeeQuery=templateEmployeeId?`&employee_id=${templateEmployeeId}`:"";\n      const blob=await apiRequest(`/attendance/import/template?organization_id=${organizationId}&year=${year}&month=${month}${employeeQuery}`,token,{responseType:"blob"});
+      const employeeQuery=templateEmployeeId?`&employee_id=${templateEmployeeId}`:"";
+      const blob=await apiRequest(`/attendance/import/template?organization_id=${organizationId}&year=${year}&month=${month}${employeeQuery}`,token,{responseType:"blob"});
       const url=URL.createObjectURL(blob);
       const link=document.createElement("a");
       link.href=url;link.download=`attendance-template-${templateMonth}.xlsx`;
@@ -163,7 +166,8 @@ export default function Attendance({ token, profile, apiRequest }) {
     }catch(e){setError(e.message);}
     finally{setBusy(false);}
   }
-\n  function localDateTime(){
+
+  function localDateTime(){
     const now=new Date();
     const pad=n=>String(n).padStart(2,"0");
     return {work_date:`${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}`,
