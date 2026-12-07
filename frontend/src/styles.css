@@ -246,6 +246,14 @@
 @media(max-width:900px){.salary-preview-form{grid-template-columns:repeat(2,minmax(140px,1fr))}}
 @media(max-width:560px){.salary-preview-form{grid-template-columns:1fr}}
 
+/* Attendance facts in individual payroll preview */
+.salary-attendance-summary{padding:12px 14px;border-top:1px solid #e7edf3}
+.salary-attendance-summary>b{display:block;margin-bottom:10px;color:#344b60;font-size:12px}
+.salary-attendance-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px}
+.salary-attendance-grid>div{padding:9px 10px;border:1px solid #e7edf3;border-radius:7px;background:#f8fafc}
+.salary-attendance-grid small{display:block;margin-bottom:5px;color:#718096;font-size:10px}
+.salary-attendance-grid strong{color:#30465e;font-size:12px}
+.salary-attendance-summary>small{display:block;margin-top:10px;color:#718096;font-size:10px;line-height:1.6}
 /* Detailed employee payslips */
 .slip-detail-button { border: 1px solid #cbd8e8; border-radius: 7px; background: #f7faff; color: #24558a; padding: 7px 10px; cursor: pointer; white-space: nowrap; font: inherit; font-size: 12px; }
 .slip-detail-panel { padding: 18px; border: 1px solid #dce5f0; border-radius: 10px; background: #f8fafc; min-width: 620px; }
