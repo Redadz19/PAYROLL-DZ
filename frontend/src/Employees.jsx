@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Users, Plus, Search, RefreshCw, Pencil, UserRoundX, X, Save, LoaderCircle, FolderOpen, Wallet, CalendarDays } from "lucide-react";
+import { Users, Plus, Search, RefreshCw, Pencil, UserRoundX, X, Save, LoaderCircle, FolderOpen, Wallet, CalendarDays, Calculator, Eye } from "lucide-react";
 import EmployeeDocuments from "./EmployeeDocuments.jsx";
 
 const blank = { organization_id: "", employee_code: "", first_name_ar: "", last_name_ar: "", first_name_fr: "", last_name_fr: "", national_id: "", email: "", phone: "", hire_date: "" };
@@ -19,6 +19,18 @@ export default function Employees({ token, profile, apiRequest }) {
   const [selectedEmployee, setSelectedEmployee] = useState(null);
   const [salaryEmployee, setSalaryEmployee] = useState(null);
   const [salaryComponents, setSalaryComponents] = useState([]);
+  const [salaryRules, setSalaryRules] = useState([]);
+  const [salaryPreview, setSalaryPreview] = useState(null);
+  const [previewRuleId, setPreviewRuleId] = useState("");
+  const [previewStart, setPreviewStart] = useState(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
+  });
+  const [previewEnd, setPreviewEnd] = useState(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().slice(0, 10);
+  });
+  const [previewBusy, setPreviewBusy] = useState(false);
   const [salaryAssignments, setSalaryAssignments] = useState([]);
   const [salaryComponentId, setSalaryComponentId] = useState("");
   const [salaryAmount, setSalaryAmount] = useState("");
@@ -125,12 +137,16 @@ export default function Employees({ token, profile, apiRequest }) {
     setShowNewComponent(false);
     setError(""); setNotice("");
     try {
-      const [components, assignments] = await Promise.all([
+      const [components, assignments, rules] = await Promise.all([
         apiRequest(`/payroll/components?organization_id=${employee.organization_id}`, token),
-        apiRequest(`/payroll/employees/${employee.id}/components`, token)
+        apiRequest(`/payroll/employees/${employee.id}/components`, token),
+        apiRequest(`/payroll/rules?organization_id=${employee.organization_id}`, token)
       ]);
       setSalaryComponents(components);
       setSalaryAssignments(assignments);
+      const approvedRules = rules.filter(item => item.status === "validated");
+      setSalaryRules(approvedRules);
+      setPreviewRuleId(approvedRules[0] ? String(approvedRules[0].id) : "");
       if (components.length) setSalaryComponentId(String(components[0].id));
     } catch (e) { setError(e.message); }
   }
@@ -196,6 +212,28 @@ export default function Employees({ token, profile, apiRequest }) {
         : "تم إسناد عنصر الأجر إلى الموظف بنجاح.");
     } catch (e) { setError(e.message); }
     finally { setSalaryBusy(false); }
+  }
+
+  async function previewEmployeeSalary(event) {
+    event.preventDefault();
+    if (!salaryEmployee || !previewRuleId || !previewStart || !previewEnd) return;
+    setPreviewBusy(true); setError(""); setNotice(""); setSalaryPreview(null);
+    try {
+      const params = new URLSearchParams({
+        rule_set_id: previewRuleId,
+        period_start: previewStart,
+        period_end: previewEnd
+      });
+      const result = await apiRequest(
+        `/payroll/employees/${salaryEmployee.id}/preview?${params.toString()}`,
+        token
+      );
+      setSalaryPreview(result);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setPreviewBusy(false);
+    }
   }
 
   async function closeSalaryAssignment(assignment) {
@@ -268,6 +306,42 @@ export default function Employees({ token, profile, apiRequest }) {
         {newComponent.kind==="earning" && <div className="salary-flags"><label><input type="checkbox" checked={newComponent.taxable_for_irg} onChange={e=>setNewComponent({...newComponent,taxable_for_irg:e.target.checked})}/> خاضع لـ IRG</label><label><input type="checkbox" checked={newComponent.subject_to_social_security} onChange={e=>setNewComponent({...newComponent,subject_to_social_security:e.target.checked})}/> خاضع لـ CNAS</label></div>}
         <button className="add" type="submit" disabled={salaryBusy}>{salaryBusy?<LoaderCircle className="spin"/>:<Save/>} حفظ عنصر الأجر</button>
       </form>}
+      <section className="salary-preview-section">
+        <div className="salary-preview-title"><div><h3><Calculator/> معاينة راتب الموظف</h3><p>حساب تجريبي للفترة المحددة دون إنشاء كشف رسمي أو التأثير في دورة الرواتب.</p></div></div>
+        <form className="salary-preview-form" onSubmit={previewEmployeeSalary}>
+          <label>مجموعة القواعد المعتمدة
+            <select required value={previewRuleId} onChange={e=>{setPreviewRuleId(e.target.value);setSalaryPreview(null);}}>
+              <option value="">اختر مجموعة القواعد</option>
+              {salaryRules.map(rule=><option key={rule.id} value={rule.id}>{rule.name_ar} · {rule.code} · {rule.version}</option>)}
+            </select>
+          </label>
+          <label>من تاريخ<input type="date" required value={previewStart} onChange={e=>{setPreviewStart(e.target.value);setSalaryPreview(null);}}/></label>
+          <label>إلى تاريخ<input type="date" required min={previewStart} value={previewEnd} onChange={e=>{setPreviewEnd(e.target.value);setSalaryPreview(null);}}/></label>
+          <button className="add" type="submit" disabled={previewBusy || !salaryRules.length || !previewRuleId || previewStart>previewEnd}>
+            {previewBusy?<LoaderCircle className="spin"/>:<Eye/>} {previewBusy?"جارٍ الحساب...":"احسب المعاينة"}
+          </button>
+        </form>
+        {!salaryRules.length && <p className="salary-preview-warning">لا توجد مجموعة قواعد أجور معتمدة لهذه المؤسسة. يجب اعتماد مجموعة قواعد أولاً من صفحة الأجور.</p>}
+        {salaryPreview && <div className="salary-preview-result">
+          <div className="salary-preview-meta"><b>{salaryPreview.employee_name}</b><span>الفترة: {salaryPreview.period_start} — {salaryPreview.period_end}</span><span>القواعد: {salaryPreview.rules_code} / {salaryPreview.rules_version}</span></div>
+          <div className="salary-preview-totals">
+            <div><small>إجمالي الاستحقاقات</small><b>{Number(salaryPreview.gross_earnings).toLocaleString("fr-DZ")} دج</b></div>
+            <div><small>اشتراك CNAS للموظف</small><b>{Number(salaryPreview.employee_social_contribution).toLocaleString("fr-DZ")} دج</b></div>
+            <div><small>ضريبة IRG</small><b>{Number(salaryPreview.income_tax).toLocaleString("fr-DZ")} دج</b></div>
+            <div><small>اقتطاعات أخرى</small><b>{Number(salaryPreview.other_employee_deductions).toLocaleString("fr-DZ")} دج</b></div>
+            <div className="net"><small>صافي الراتب</small><b>{Number(salaryPreview.net_payable).toLocaleString("fr-DZ")} دج</b></div>
+            <div><small>تكلفة المستخدم</small><b>{Number(salaryPreview.total_employer_cost).toLocaleString("fr-DZ")} دج</b></div>
+          </div>
+          <div className="salary-preview-details">
+            <b>تفصيل عناصر الحساب</b>
+            <div className="salary-table-wrap"><table className="employee-table"><thead><tr><th>العنصر</th><th>النوع</th><th>المبلغ</th><th>CNAS</th><th>IRG</th></tr></thead><tbody>
+              {salaryPreview.items.map((item,index)=><tr key={`${item.component_code}-${index}`}><td>{item.component_name}<small>{item.component_code}</small></td><td>{item.kind==="earning"?"استحقاق":item.kind==="employee_deduction"?"اقتطاع موظف":"عبء مستخدم"}</td><td>{Number(item.amount).toLocaleString("fr-DZ")} دج</td><td>{item.subject_to_social_security?"نعم":"لا"}</td><td>{item.taxable_for_irg?"نعم":"لا"}</td></tr>)}
+            </tbody></table></div>
+            <p>وعاء CNAS: {Number(salaryPreview.social_security_base).toLocaleString("fr-DZ")} دج · الوعاء الخاضع لـ IRG: {Number(salaryPreview.taxable_base).toLocaleString("fr-DZ")} دج</p>
+            <small>هذه معاينة قابلة للتغير عند تعديل عناصر الأجر أو الحضور أو الرخص قبل إنشاء دورة الرواتب.</small>
+          </div>
+        </div>}
+      </section>
       <div className="salary-history"><h3><CalendarDays/> سجل عناصر الأجر</h3>
         {salaryAssignments.length===0 ? <p className="salary-empty">لم يتم إسناد أي عنصر أجر لهذا الموظف بعد. أنشئ عنصر «الأجر الأساسي» ثم أدخل المبلغ وتاريخ السريان.</p> :
           <div className="salary-table-wrap"><table className="employee-table"><thead><tr><th>العنصر</th><th>المبلغ</th><th>من تاريخ</th><th>إلى تاريخ</th><th>ملاحظات</th><th>الإجراء</th></tr></thead><tbody>{salaryAssignments.map(item=>{const component=salaryComponents.find(c=>c.id===item.pay_component_id);return <tr key={item.id}><td><b>{component?.name_ar||`عنصر #${item.pay_component_id}`}</b></td><td>{Number(item.amount).toLocaleString("fr-DZ")} دج</td><td>{item.effective_from}</td><td>{item.effective_to||"مستمر"}</td><td>{item.notes||"—"}</td><td>{canWrite && !item.effective_to && <button className="secondary-action" type="button" disabled={salaryBusy} onClick={()=>closeSalaryAssignment(item)}>إنهاء السريان</button>}</td></tr>})}</tbody></table></div>}
