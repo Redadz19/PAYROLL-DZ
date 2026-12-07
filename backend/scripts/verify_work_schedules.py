@@ -208,10 +208,10 @@ with TestClient(app) as client:
 
     # CSV import preview rejects duplicate and unknown employee rows without saving anything.
     csv_content = (
-        "employee_code,work_date,check_in_time,check_out_time,status\\n"
-        "SCH-A-002,2026-12-08,08:00,16:00,present\\n"
-        "SCH-A-002,2026-12-08,08:05,16:00,present\\n"
-        "UNKNOWN,2026-12-08,08:00,16:00,present\\n"
+        "employee_code,work_date,check_in_time,check_out_time,status\n"
+        "SCH-A-002,2026-12-08,08:00,16:00,present\n"
+        "SCH-A-002,2026-12-08,08:05,16:00,present\n"
+        "UNKNOWN,2026-12-08,08:00,16:00,present\n"
     )
     preview = client.post(
         f"/api/v1/attendance/import/preview?organization_id={org_a_id}",
