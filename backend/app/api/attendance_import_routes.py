@@ -148,7 +148,6 @@ async def preview_attendance_import(
     normalized, seen, output = [], set(), []
     for index, source in enumerate(source_rows, start=2):
         code = str(source.get("employee_code") or source.get("code") or "").strip()
-        key = (code.casefold(), str(source.get("work_date") or source.get("date") or "").strip())
         item = {"row_number": index, "employee_code": code, "employee_id": None,
                 "employee_name": None, "work_date": None, "check_in_time": None,
                 "check_out_time": None, "status": "present", "existing": False,
@@ -163,7 +162,9 @@ async def preview_attendance_import(
             status_value = str(source.get("status") or "present").strip().lower()
             if status_value not in VALID_STATUSES:
                 raise ValueError("حالة الحضور غير معروفة")
-            absence_days = Decimal(str(source.get("absence_days") or ("1" if status_value == "absent" else "0.5" if status_value == "partial_absence" else "0")))
+            absence_raw = source.get("absence_days")
+            default_absence = "1" if status_value == "absent" else "0.5" if status_value == "partial_absence" else "0"
+            absence_days = Decimal(str(default_absence if absence_raw in (None, "") else absence_raw))
             if absence_days not in (Decimal("0"), Decimal("0.5"), Decimal("1")):
                 raise ValueError("أيام الغياب يجب أن تكون 0 أو 0.5 أو 1")
             if status_value == "absent" and absence_days != 1 or status_value == "partial_absence" and absence_days != Decimal("0.5"):
@@ -174,6 +175,7 @@ async def preview_attendance_import(
                 raise ValueError("وقت الخروج يتطلب وقت دخول")
             if check_in and check_out and check_out <= check_in:
                 raise ValueError("وقت الخروج يجب أن يكون بعد وقت الدخول")
+            key = (employee.id, day)
             if key in seen:
                 raise ValueError("السجل مكرر داخل الملف")
             seen.add(key)
