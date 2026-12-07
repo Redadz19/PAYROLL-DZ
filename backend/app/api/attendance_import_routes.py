@@ -288,6 +288,7 @@ def download_attendance_template(
     organization_id: int,
     year: int,
     month: int,
+    employee_id: int | None = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permissions("hr:read")),
 ):
@@ -302,12 +303,14 @@ def download_attendance_template(
     if year < 2000 or year > 2100 or month < 1 or month > 12:
         raise HTTPException(status_code=422, detail="السنة أو الشهر غير صالح")
 
+    employee_filters = [Employee.organization_id == organization_id, Employee.employment_status == "active"]
+    if employee_id is not None:
+        employee_filters.append(Employee.id == employee_id)
     employees = db.scalars(
-        select(Employee).where(
-            Employee.organization_id == organization_id,
-            Employee.employment_status == "active",
-        ).order_by(Employee.employee_code.asc())
+        select(Employee).where(*employee_filters).order_by(Employee.employee_code.asc())
     ).all()
+    if employee_id is not None and not employees:
+        raise HTTPException(status_code=404, detail="الموظف غير موجود أو غير نشط في هذه المؤسسة")
     last_day = monthrange(year, month)[1]
     existing = {(employee_id, work_date) for employee_id, work_date in db.execute(
         select(AttendanceRecord.employee_id, AttendanceRecord.work_date).where(
