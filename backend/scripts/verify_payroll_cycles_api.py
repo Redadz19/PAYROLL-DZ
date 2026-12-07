@@ -136,6 +136,11 @@ with TestClient(app) as client:
     before_approval = client.get(f"/api/v1/payroll/employees/{employee_id}/preview", params=preview_params, headers=admin_headers)
     assert before_approval.status_code == 200, before_approval.text
     assert not any(item["component_code"] == "OVERTIME" for item in before_approval.json()["items"])
+    before_attendance = before_approval.json()["attendance_summary"]
+    assert before_attendance["records_count"] == 1
+    assert str(before_attendance["worked_hours"]) == "8.00"
+    assert str(before_attendance["approved_overtime_hours"]) == "0"
+    assert str(before_attendance["pending_overtime_hours"]) == "2.00"
     assert client.post(f"/api/v1/attendance/records/{overtime_record_id}/approve-overtime", headers=reader_headers).status_code == 403
     approved_record = client.post(f"/api/v1/attendance/records/{overtime_record_id}/approve-overtime", headers=admin_headers)
     assert approved_record.status_code == 200, approved_record.text
@@ -145,6 +150,9 @@ with TestClient(app) as client:
     assert after_approval.status_code == 200, after_approval.text
     overtime_line = next(item for item in after_approval.json()["items"] if item["component_code"] == "OVERTIME")
     assert str(overtime_line["amount"]) == "656.25", overtime_line
+    after_attendance = after_approval.json()["attendance_summary"]
+    assert str(after_attendance["approved_overtime_hours"]) == "2.00"
+    assert str(after_attendance["pending_overtime_hours"]) == "0"
     overtime_run = client.post(f"/api/v1/payroll/periods/{overtime_period_id}/runs", json={"rule_set_id": overtime_rule_id}, headers=admin_headers)
     assert overtime_run.status_code == 201, overtime_run.text
     overtime_run_id = overtime_run.json()["id"]
@@ -399,6 +407,9 @@ with TestClient(app) as client:
     assert leave_preview.status_code == 200, leave_preview.text
     assert str(leave_preview.json()["other_employee_deductions"]) == "1000.00"
     assert any(item["component_code"] == "ABSENCE" for item in leave_preview.json()["items"])
+    leave_attendance = leave_preview.json()["attendance_summary"]
+    assert str(leave_attendance["unpaid_absence_days"]) == "1"
+    assert leave_attendance["approved_unpaid_leaves_count"] == 1
 
     preview = client.get(
         f"/api/v1/payroll/employees/{employee_three_id}/preview",
