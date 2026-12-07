@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Users, Plus, Search, RefreshCw, Pencil, UserRoundX, X, Save, LoaderCircle, FolderOpen } from "lucide-react";
+import { Users, Plus, Search, RefreshCw, Pencil, UserRoundX, X, Save, LoaderCircle, FolderOpen, Wallet, CalendarDays } from "lucide-react";
 import EmployeeDocuments from "./EmployeeDocuments.jsx";
 
 const blank = { organization_id: "", employee_code: "", first_name_ar: "", last_name_ar: "", first_name_fr: "", last_name_fr: "", national_id: "", email: "", phone: "", hire_date: "" };
@@ -17,6 +17,16 @@ export default function Employees({ token, profile, apiRequest }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [selectedEmployee, setSelectedEmployee] = useState(null);
+  const [salaryEmployee, setSalaryEmployee] = useState(null);
+  const [salaryComponents, setSalaryComponents] = useState([]);
+  const [salaryAssignments, setSalaryAssignments] = useState([]);
+  const [salaryComponentId, setSalaryComponentId] = useState("");
+  const [salaryAmount, setSalaryAmount] = useState("");
+  const [salaryStart, setSalaryStart] = useState(new Date().toISOString().slice(0, 10));
+  const [salaryNotes, setSalaryNotes] = useState("");
+  const [salaryBusy, setSalaryBusy] = useState(false);
+  const [showNewComponent, setShowNewComponent] = useState(false);
+  const [newComponent, setNewComponent] = useState({ code: "SAL_BASE", name_ar: "الأجر الأساسي", kind: "earning", taxable_for_irg: true, subject_to_social_security: true });
 
   async function loadOrganizations() {
     const data = await apiRequest("/hr/organizations", token);
@@ -104,6 +114,84 @@ export default function Employees({ token, profile, apiRequest }) {
     finally { setBusy(false); }
   }
 
+  async function openSalary(employee) {
+    setSalaryEmployee(employee);
+    setSalaryAssignments([]);
+    setSalaryComponents([]);
+    setSalaryAmount("");
+    setSalaryNotes("");
+    setSalaryStart(employee.hire_date || new Date().toISOString().slice(0, 10));
+    setSalaryComponentId("");
+    setShowNewComponent(false);
+    setError(""); setNotice("");
+    try {
+      const [components, assignments] = await Promise.all([
+        apiRequest(`/payroll/components?organization_id=${employee.organization_id}`, token),
+        apiRequest(`/payroll/employees/${employee.id}/components`, token)
+      ]);
+      setSalaryComponents(components);
+      setSalaryAssignments(assignments);
+      if (components.length) setSalaryComponentId(String(components[0].id));
+    } catch (e) { setError(e.message); }
+  }
+
+  async function createSalaryComponent(event) {
+    event.preventDefault();
+    if (!salaryEmployee) return;
+    setSalaryBusy(true); setError("");
+    try {
+      const created = await apiRequest("/payroll/components", token, {
+        method: "POST",
+        body: JSON.stringify({
+          organization_id: salaryEmployee.organization_id,
+          ...newComponent,
+          name_fr: null
+        })
+      });
+      setSalaryComponents(rows => [...rows, created]);
+      setSalaryComponentId(String(created.id));
+      setShowNewComponent(false);
+      setNotice("تم إنشاء عنصر الأجر. يمكنك الآن إسناده إلى الموظف.");
+    } catch (e) { setError(e.message); }
+    finally { setSalaryBusy(false); }
+  }
+
+  async function assignSalary(event) {
+    event.preventDefault();
+    if (!salaryEmployee || !salaryComponentId || !salaryAmount || Number(salaryAmount) < 0) return;
+    setSalaryBusy(true); setError(""); setNotice("");
+    try {
+      const created = await apiRequest(`/payroll/employees/${salaryEmployee.id}/components`, token, {
+        method: "POST",
+        body: JSON.stringify({
+          pay_component_id: Number(salaryComponentId),
+          amount: Number(salaryAmount),
+          effective_from: salaryStart,
+          effective_to: null,
+          notes: salaryNotes || null
+        })
+      });
+      setSalaryAssignments(rows => [created, ...rows]);
+      setSalaryAmount(""); setSalaryNotes("");
+      setNotice("تم إسناد عنصر الأجر إلى الموظف بنجاح.");
+    } catch (e) { setError(e.message); }
+    finally { setSalaryBusy(false); }
+  }
+
+  async function closeSalaryAssignment(assignment) {
+    const endDate = window.prompt("أدخل آخر يوم يسري فيه هذا الأجر (YYYY-MM-DD):", new Date().toISOString().slice(0, 10));
+    if (!endDate) return;
+    setSalaryBusy(true); setError(""); setNotice("");
+    try {
+      const updated = await apiRequest(`/payroll/employees/${salaryEmployee.id}/components/${assignment.id}/close`, token, {
+        method: "PATCH", body: JSON.stringify({ effective_to: endDate })
+      });
+      setSalaryAssignments(rows => rows.map(row => row.id === updated.id ? updated : row));
+      setNotice("تم إنهاء سريان عنصر الأجر بالتاريخ المحدد.");
+    } catch (e) { setError(e.message); }
+    finally { setSalaryBusy(false); }
+  }
+
   async function suspendEmployee(employee) {
     if (!window.confirm(`هل تريد تغيير حالة الموظف ${employee.first_name_ar} ${employee.last_name_ar} إلى موقوف؟`)) return;
     setError(""); setNotice("");
@@ -137,7 +225,34 @@ export default function Employees({ token, profile, apiRequest }) {
       <label>رقم الهاتف<input value={form.phone} onChange={e=>setForm({...form,phone:e.target.value})}/></label>
       <div className="employee-form-actions"><button type="button" className="cancel" onClick={()=>setShowForm(false)}>إلغاء</button><button type="submit" className="add" disabled={busy}>{busy?<LoaderCircle className="spin"/>:<Save/>}{editing?" حفظ التعديلات":" حفظ الموظف"}</button></div>
     </form></div>}
+    {salaryEmployee && <section className="employee-form-panel salary-panel">
+      <div className="form-panel-title"><div><b>إدارة أجر الموظف: {salaryEmployee.first_name_ar} {salaryEmployee.last_name_ar}</b><small>إسناد الأجر الأساسي والمنح والاقتطاعات مع تحديد تاريخ سريان كل عنصر</small></div><button type="button" onClick={()=>setSalaryEmployee(null)}><X/></button></div>
+      <form className="salary-assignment-form" onSubmit={assignSalary}>
+        <label>عنصر الأجر
+          <select required value={salaryComponentId} onChange={e=>setSalaryComponentId(e.target.value)}>
+            <option value="">اختر عنصر الأجر</option>
+            {salaryComponents.map(item=><option key={item.id} value={item.id}>{item.name_ar} · {item.code}</option>)}
+          </select>
+        </label>
+        <label>المبلغ (دج)<input type="number" min="0" step="0.01" required value={salaryAmount} onChange={e=>setSalaryAmount(e.target.value)} placeholder="مثال: 45000"/></label>
+        <label>تاريخ بداية السريان<input type="date" required value={salaryStart} onChange={e=>setSalaryStart(e.target.value)}/></label>
+        <label>ملاحظات<input value={salaryNotes} onChange={e=>setSalaryNotes(e.target.value)} placeholder="مثال: الأجر حسب العقد"/></label>
+        <div className="salary-actions"><button className="add" type="submit" disabled={salaryBusy || !salaryComponents.length}><Plus/> إسناد العنصر</button><button type="button" className="secondary-action" onClick={()=>setShowNewComponent(v=>!v)}><Plus/> إنشاء عنصر أجر</button></div>
+      </form>
+      {showNewComponent && <form className="salary-new-component" onSubmit={createSalaryComponent}>
+        <b>تعريف عنصر أجر جديد</b>
+        <label>رمز العنصر<input required maxLength="50" value={newComponent.code} onChange={e=>setNewComponent({...newComponent,code:e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g,"_")})}/></label>
+        <label>التسمية بالعربية<input required maxLength="180" value={newComponent.name_ar} onChange={e=>setNewComponent({...newComponent,name_ar:e.target.value})}/></label>
+        <label>نوع العنصر<select value={newComponent.kind} onChange={e=>setNewComponent({...newComponent,kind:e.target.value,taxable_for_irg:e.target.value==="earning",subject_to_social_security:e.target.value==="earning"})}><option value="earning">استحقاق</option><option value="employee_deduction">اقتطاع من الموظف</option><option value="employer_charge">عبء على المستخدم</option></select></label>
+        {newComponent.kind==="earning" && <div className="salary-flags"><label><input type="checkbox" checked={newComponent.taxable_for_irg} onChange={e=>setNewComponent({...newComponent,taxable_for_irg:e.target.checked})}/> خاضع لـ IRG</label><label><input type="checkbox" checked={newComponent.subject_to_social_security} onChange={e=>setNewComponent({...newComponent,subject_to_social_security:e.target.checked})}/> خاضع لـ CNAS</label></div>}
+        <button className="add" type="submit" disabled={salaryBusy}>{salaryBusy?<LoaderCircle className="spin"/>:<Save/>} حفظ عنصر الأجر</button>
+      </form>}
+      <div className="salary-history"><h3><CalendarDays/> سجل عناصر الأجر</h3>
+        {salaryAssignments.length===0 ? <p className="salary-empty">لم يتم إسناد أي عنصر أجر لهذا الموظف بعد. أنشئ عنصر «الأجر الأساسي» ثم أدخل المبلغ وتاريخ السريان.</p> :
+          <div className="salary-table-wrap"><table className="employee-table"><thead><tr><th>العنصر</th><th>المبلغ</th><th>من تاريخ</th><th>إلى تاريخ</th><th>ملاحظات</th><th>الإجراء</th></tr></thead><tbody>{salaryAssignments.map(item=>{const component=salaryComponents.find(c=>c.id===item.pay_component_id);return <tr key={item.id}><td><b>{component?.name_ar||`عنصر #${item.pay_component_id}`}</b></td><td>{Number(item.amount).toLocaleString("fr-DZ")} دج</td><td>{item.effective_from}</td><td>{item.effective_to||"مستمر"}</td><td>{item.notes||"—"}</td><td>{canWrite && !item.effective_to && <button className="secondary-action" type="button" disabled={salaryBusy} onClick={()=>closeSalaryAssignment(item)}>إنهاء السريان</button>}</td></tr>})}</tbody></table></div>}
+      </div>
+    </section>}
     {selectedEmployee && <EmployeeDocuments employee={selectedEmployee} token={token} canWrite={canWrite} apiRequest={apiRequest} onClose={()=>setSelectedEmployee(null)} />}
-    {!selectedEmployee && <div className="employee-table-wrap">{loading?<div className="table-empty"><LoaderCircle className="spin"/> جارٍ تحميل البيانات...</div>:!organizationId?<div className="table-empty">لا توجد مؤسسة مرتبطة بهذا الحساب.</div>:employees.length===0?<div className="table-empty"><Users/><b>لا توجد ملفات موظفين بعد</b><small>ابدأ بإضافة أول موظف إلى المؤسسة.</small></div>:<table className="employee-table"><thead><tr><th>رقم الموظف</th><th>الاسم واللقب</th><th>رقم التعريف الوطني</th><th>تاريخ التوظيف</th><th>الحالة</th><th>الملف الإداري</th><th>الإجراءات</th></tr></thead><tbody>{employees.map(e=><tr key={e.id}><td><b>{e.employee_code}</b></td><td><strong>{e.first_name_ar} {e.last_name_ar}</strong><small>{[e.first_name_fr,e.last_name_fr].filter(Boolean).join(" ")}</small></td><td>{e.national_id||"—"}</td><td>{e.hire_date||"—"}</td><td><span className={`status-pill ${e.employment_status}`}>{({active:"نشط",suspended:"موقوف",terminated:"منتهية الخدمة",retired:"متقاعد"})[e.employment_status]||e.employment_status}</span></td><td><button className="secondary-action" onClick={()=>setSelectedEmployee(e)}><FolderOpen size={15}/> فتح الملف</button></td><td><div className="row-actions">{canWrite && <button title="تعديل" onClick={()=>startEdit(e)}><Pencil/></button>}{canWrite && e.employment_status==="active"&&<button title="إيقاف" onClick={()=>suspendEmployee(e)}><UserRoundX/></button>}</div></td></tr>)}</tbody></table>}</div>}
+    {!selectedEmployee && <div className="employee-table-wrap">{loading?<div className="table-empty"><LoaderCircle className="spin"/> جارٍ تحميل البيانات...</div>:!organizationId?<div className="table-empty">لا توجد مؤسسة مرتبطة بهذا الحساب.</div>:employees.length===0?<div className="table-empty"><Users/><b>لا توجد ملفات موظفين بعد</b><small>ابدأ بإضافة أول موظف إلى المؤسسة.</small></div>:<table className="employee-table"><thead><tr><th>رقم الموظف</th><th>الاسم واللقب</th><th>رقم التعريف الوطني</th><th>تاريخ التوظيف</th><th>الحالة</th><th>الملف الإداري</th><th>الإجراءات</th></tr></thead><tbody>{employees.map(e=><tr key={e.id}><td><b>{e.employee_code}</b></td><td><strong>{e.first_name_ar} {e.last_name_ar}</strong><small>{[e.first_name_fr,e.last_name_fr].filter(Boolean).join(" ")}</small></td><td>{e.national_id||"—"}</td><td>{e.hire_date||"—"}</td><td><span className={`status-pill ${e.employment_status}`}>{({active:"نشط",suspended:"موقوف",terminated:"منتهية الخدمة",retired:"متقاعد"})[e.employment_status]||e.employment_status}</span></td><td><button className="secondary-action" onClick={()=>setSelectedEmployee(e)}><FolderOpen size={15}/> فتح الملف</button></td><td><div className="row-actions">{canWrite && <button title="إدارة الأجر" onClick={()=>openSalary(e)}><Wallet/></button>}{canWrite && <button title="تعديل" onClick={()=>startEdit(e)}><Pencil/></button>}{canWrite && e.employment_status==="active"&&<button title="إيقاف" onClick={()=>suspendEmployee(e)}><UserRoundX/></button>}</div></td></tr>)}</tbody></table>}</div>}
   </div>;
 }
