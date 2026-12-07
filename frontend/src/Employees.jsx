@@ -179,6 +179,7 @@ export default function Employees({ token, profile, apiRequest }) {
           body: JSON.stringify({ effective_to: previousEnd })
         });
         closedIds.add(closed.id);
+        setSalaryAssignments(rows => rows.map(item => item.id === closed.id ? { ...item, effective_to: previousEnd } : item));
       }
       const created = await apiRequest(`/payroll/employees/${salaryEmployee.id}/components`, token, {
         method: "POST",
@@ -190,10 +191,7 @@ export default function Employees({ token, profile, apiRequest }) {
           notes: salaryNotes || null
         })
       });
-      setSalaryAssignments(rows => [
-        created,
-        ...rows.map(item => closedIds.has(item.id) ? { ...item, effective_to: previousEnd } : item)
-      ]);
+      setSalaryAssignments(rows => [created, ...rows]);
       setSalaryAmount(""); setSalaryNotes("");
       setNotice(assignmentsToClose.length
         ? "تم تحديث الأجر مع حفظ نهاية سريان القيمة السابقة."
@@ -261,6 +259,7 @@ export default function Employees({ token, profile, apiRequest }) {
         <label>المبلغ (دج)<input type="number" min="0" step="0.01" required value={salaryAmount} onChange={e=>setSalaryAmount(e.target.value)} placeholder="مثال: 45000"/></label>
         <label>تاريخ بداية السريان<input type="date" required value={salaryStart} onChange={e=>setSalaryStart(e.target.value)}/></label>
         <label>ملاحظات<input value={salaryNotes} onChange={e=>setSalaryNotes(e.target.value)} placeholder="مثال: الأجر حسب العقد"/></label>
+        <p className="salary-guidance">عند تغيير مبلغ عنصر سبق إسناده، يُغلق الإسناد السابق تلقائياً في اليوم الذي يسبق تاريخ السريان الجديد.</p>
         <div className="salary-actions"><button className="add" type="submit" disabled={salaryBusy || !salaryComponents.length}><Plus/> إسناد العنصر</button><button type="button" className="secondary-action" onClick={()=>setShowNewComponent(v=>!v)}><Plus/> إنشاء عنصر أجر</button></div>
       </form>
       {showNewComponent && <form className="salary-new-component" onSubmit={createSalaryComponent}>
