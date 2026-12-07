@@ -330,6 +330,22 @@ export default function Employees({ token, profile, apiRequest }) {
         {!salaryRules.length && <p className="salary-preview-warning">لا توجد مجموعة قواعد أجور معتمدة لهذه المؤسسة. يجب اعتماد مجموعة قواعد أولاً من صفحة الأجور.</p>}
         {salaryPreview && <div className="salary-preview-result">
           <div className="salary-preview-meta"><b>{salaryPreview.employee_name}</b><span>الفترة: {salaryPreview.period_start} — {salaryPreview.period_end}</span><span>القواعد: {salaryPreview.rules_code} / {salaryPreview.rules_version}</span></div>
+          <div className="salary-attendance-summary">
+            <b>ملخص الحضور المؤثر في الحساب</b>
+            <div className="salary-attendance-grid">
+              <div><small>سجلات الحضور</small><strong>{salaryPreview.attendance_summary.records_count}</strong></div>
+              <div><small>ساعات العمل</small><strong>{Number(salaryPreview.attendance_summary.worked_hours).toLocaleString("fr-DZ")} ساعة</strong></div>
+              <div><small>إضافي معتمد</small><strong>{Number(salaryPreview.attendance_summary.approved_overtime_hours).toLocaleString("fr-DZ")} ساعة</strong></div>
+              <div><small>إضافي بانتظار الاعتماد</small><strong>{Number(salaryPreview.attendance_summary.pending_overtime_hours).toLocaleString("fr-DZ")} ساعة</strong></div>
+              <div><small>التأخر المسجل</small><strong>{salaryPreview.attendance_summary.late_minutes} دقيقة</strong></div>
+              <div><small>الخروج المبكر</small><strong>{salaryPreview.attendance_summary.early_leave_minutes} دقيقة</strong></div>
+              <div><small>غياب مدفوع</small><strong>{Number(salaryPreview.attendance_summary.paid_absence_days).toLocaleString("fr-DZ")} يوم</strong></div>
+              <div><small>غياب غير مدفوع ورخصة غير مدفوعة</small><strong>{Number(salaryPreview.attendance_summary.unpaid_absence_days).toLocaleString("fr-DZ")} يوم</strong></div>
+              <div><small>رخص معتمدة (مدفوعة)</small><strong>{salaryPreview.attendance_summary.approved_paid_leaves_count}</strong></div>
+              <div><small>رخص معتمدة (غير مدفوعة)</small><strong>{salaryPreview.attendance_summary.approved_unpaid_leaves_count}</strong></div>
+            </div>
+            <small>الساعات الإضافية قيد المراجعة لا تدخل في الأجر حتى اعتمادها. التأخر والخروج المبكر معروضان للمراجعة ولا يخصمان تلقائياً.</small>
+          </div>
           <div className="salary-preview-totals">
             <div><small>إجمالي الاستحقاقات</small><b>{Number(salaryPreview.gross_earnings).toLocaleString("fr-DZ")} دج</b></div>
             <div><small>اشتراك CNAS للموظف</small><b>{Number(salaryPreview.employee_social_contribution).toLocaleString("fr-DZ")} دج</b></div>
