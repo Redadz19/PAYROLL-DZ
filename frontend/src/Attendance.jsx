@@ -300,6 +300,26 @@ export default function Attendance({ token, profile, apiRequest }) {
       </form>}
     </div>
     <div className="payroll-panel">
+      <div className="payroll-panel-head"><div><FileDown/><span><b>النموذج الشهري للحضور والغياب</b><small>تنزيل ملف Excel مهيأ بأسماء الموظفين وأيام العمل، ثم تعبئته يدوياً وإعادة رفعه</small></span></div></div>
+      <div className="attendance-form">
+        <label>الشهر المطلوب<input type="month" required value={templateMonth} onChange={e=>setTemplateMonth(e.target.value)}/></label>
+        <label>الموظف<select value={templateEmployeeId} onChange={e=>setTemplateEmployeeId(e.target.value)}><option value="">جميع الموظفين النشطين</option>{employees.map(e=><option key={e.id} value={e.id}>{e.employee_code} · {e.first_name_ar} {e.last_name_ar}</option>)}</select></label>
+        <div className="attendance-actions"><button type="button" className="primary-action" disabled={busy||!organizationId||!templateMonth} onClick={downloadTemplate}><FileDown size={16}/> تنزيل نموذج Excel</button></div>
+      </div>
+      {canWrite&&<form className="attendance-form" onSubmit={previewImport}>
+        <label className="attendance-notes">رفع الملف بعد تعبئته<input type="file" accept=".xlsx,.xlsm,.csv" onChange={e=>{setImportFile(e.target.files?.[0]||null);setImportPreview(null);}}/></label>
+        <div className="attendance-actions"><button className="secondary-action" disabled={busy||!importFile}><Upload size={16}/> معاينة الملف</button></div>
+      </form>}
+      {importPreview&&<div className="payroll-table-wrap">
+        <p>نتيجة المعاينة: <b>{importPreview.valid_count}</b> سجل صالح، <b>{importPreview.invalid_count}</b> سجل يحتاج إلى تصحيح.</p>
+        <table className="payroll-table"><thead><tr><th>السطر</th><th>رمز الموظف</th><th>التاريخ</th><th>الحالة</th><th>النتيجة</th></tr></thead><tbody>
+          {importPreview.rows.slice(0,100).map(row=><tr key={row.row_number}><td>{row.row_number}</td><td>{row.employee_code||"—"}</td><td>{row.work_date||"—"}</td><td>{statuses.find(s=>s[0]===row.status)?.[1]||row.status}</td><td>{row.valid?<span className="state-open">صالح</span>:<span className="state-closed">{row.error}</span>}</td></tr>)}
+        </tbody></table>
+        {importPreview.rows.length>100&&<p>يُعرض أول 100 سطر فقط في المعاينة.</p>}
+        <div className="attendance-actions"><button type="button" className="primary-action" disabled={busy||!importPreview.valid_rows.length} onClick={commitImport}>تأكيد استيراد {importPreview.valid_count} سجل</button><button type="button" className="secondary-action" disabled={busy} onClick={()=>setImportPreview(null)}>إلغاء المعاينة</button></div>
+      </div>}
+    </div>
+    <div className="payroll-panel">
       <div className="payroll-panel-head"><div><Clock3/><span><b>جداول الدوام الأسبوعية</b><small>جدول افتراضي للمؤسسة أو جدول خاص بموظف، مع تاريخ بداية السريان</small></span></div></div>
       {canWrite&&<form className="attendance-form" onSubmit={submitSchedule}>
         <label>نطاق الجدول<select value={scheduleForm.employee_id} onChange={e=>setScheduleForm(v=>({...v,employee_id:e.target.value}))}><option value="">كل موظفي المؤسسة</option>{employees.map(e=><option key={e.id} value={e.id}>{e.employee_code} · {e.first_name_ar} {e.last_name_ar}</option>)}</select></label>
