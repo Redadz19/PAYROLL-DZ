@@ -10,7 +10,7 @@ from app.api.auth_dependencies import get_current_active_user, require_permissio
 from app.db.models import AttendanceRecord, AuditLog, Employee, EmployeePayComponent, LeaveRequest, Organization, PayComponent, PayrollRuleSetRecord, User, WorkCalendarException
 from app.db.session import get_db
 from app.schemas.payroll import (
-    EmployeePayComponentCreate, EmployeePayComponentRead, PayComponentCreate,
+    EmployeePayComponentCreate, EmployeePayComponentRead, EmployeePayComponentClose, PayComponentCreate,
     PayComponentRead, PayrollPreviewRead, PayrollRuleSetCreate, PayrollRuleSetRead, PayrollRuleSetModuleClone, PayrollRuleValidation,
 )
 from app.services.payroll_engine import PayrollInput, PayrollRuleSet, PayItem, TaxBracket, calculate_payroll
@@ -488,6 +488,42 @@ def assign_employee_pay_component(
         entity_type="employee_pay_component",
         entity_id=str(assignment.id),
         details=f"إسناد عنصر الأجر {component.code} للموظف {employee.employee_code}",
+    ))
+    db.commit()
+    db.refresh(assignment)
+    return assignment
+
+
+@router.patch(
+    "/employees/{employee_id}/components/{assignment_id}/close",
+    response_model=EmployeePayComponentRead,
+)
+def close_employee_pay_component(
+    employee_id: int,
+    assignment_id: int,
+    payload: EmployeePayComponentClose,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("hr:write")),
+):
+    employee = db.get(Employee, employee_id)
+    if employee is None:
+        raise HTTPException(status_code=404, detail="الموظف غير موجود")
+    _ensure_org_access(current_user, employee.organization_id)
+    assignment = db.get(EmployeePayComponent, assignment_id)
+    if assignment is None or assignment.employee_id != employee_id:
+        raise HTTPException(status_code=404, detail="إسناد عنصر الأجر غير موجود")
+    if payload.effective_to < assignment.effective_from:
+        raise HTTPException(status_code=422, detail="تاريخ نهاية الإسناد يسبق تاريخ بدايته")
+    if assignment.effective_to is not None and payload.effective_to > assignment.effective_to:
+        raise HTTPException(status_code=422, detail="لا يمكن تمديد إسناد مغلق من هذه العملية")
+    assignment.effective_to = payload.effective_to
+    db.add(AuditLog(
+        user_id=current_user.id,
+        organization_id=employee.organization_id,
+        action="close",
+        entity_type="employee_pay_component",
+        entity_id=str(assignment.id),
+        details=f"إنهاء إسناد عنصر الأجر للموظف {employee.employee_code} بتاريخ {payload.effective_to.isoformat()}",
     ))
     db.commit()
     db.refresh(assignment)
