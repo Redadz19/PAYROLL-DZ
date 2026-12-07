@@ -31,6 +31,8 @@ export default function Payroll({ token, profile, apiRequest, apiBase = "" }) {
   const [declarationType, setDeclarationType] = useState("social-security");
   const [declarationReport, setDeclarationReport] = useState(null);
   const [exportHistory, setExportHistory] = useState([]);
+  const [expandedSlipId, setExpandedSlipId] = useState(null);
+  const [printSlipId, setPrintSlipId] = useState(null);
 
   const canWrite = profile.is_superuser || profile.permissions?.includes("hr:write");
   const canApprove = profile.is_superuser || profile.permissions?.includes("payroll:approve");
@@ -112,6 +114,14 @@ export default function Payroll({ token, profile, apiRequest, apiBase = "" }) {
     if (!runId) { setSlips([]); return; }
     loadSlips(runId).catch(e => setError(e.message));
   }, [runId]);
+
+  useEffect(() => {
+    if (!printSlipId) return;
+    const handleAfterPrint = () => setPrintSlipId(null);
+    window.addEventListener("afterprint", handleAfterPrint);
+    window.print();
+    return () => window.removeEventListener("afterprint", handleAfterPrint);
+  }, [printSlipId]);
 
   async function refresh() {
     setError(""); setNotice("");
@@ -340,10 +350,43 @@ export default function Payroll({ token, profile, apiRequest, apiBase = "" }) {
       <div className="payroll-panel-head"><div><FileText/><span><b>ملخص التشغيل</b><small>القواعد: {selectedRun.rule_snapshot?.code} · الإصدار {selectedRun.rule_snapshot?.version}</small><small>الضمان الاجتماعي: {socialEnabled?"مفعّل":"معطّل"} · IRG: {taxEnabled?"مفعّل":"معطّل"}</small></span></div><span className="state-open">{selectedRun.status}</span></div>
       {selectedRun.status!=="draft" && <div className="payroll-summary-grid">{summaryCards.map(([label,value])=><div key={label}><small>{label}</small><b>{money(value, selectedRun.rule_snapshot?.currency || "DZD")}</b></div>)}</div>}
       <div className="payroll-panel-head slips-head"><div><UsersIcon/><span><b>كشوف الموظفين</b><small>{slipCount} كشف راتب محفوظ</small></span></div><button className="secondary-action" onClick={()=>window.print()} disabled={!slipCount}><Printer size={15}/> طباعة الصفحة</button></div>
-      <div className="payroll-table-wrap"><table className="payroll-table"><thead><tr><th>الموظف</th><th>الأجر الخام</th>{socialEnabled&&<th>اشتراك العامل</th>}{taxEnabled&&<th>ضريبة الدخل</th>}<th>اقتطاعات أخرى</th><th>الصافي المستحق</th></tr></thead><tbody>
-        {slips.map(s=><tr key={s.id}><td><b>{s.employee_name_snapshot}</b><small>{s.employee_code_snapshot}</small></td><td>{money(s.totals_snapshot.gross_earnings,s.currency)}</td>{socialEnabled&&<td>{money(s.totals_snapshot.employee_social_contribution,s.currency)}</td>}{taxEnabled&&<td>{money(s.totals_snapshot.income_tax,s.currency)}</td>}<td>{money(s.totals_snapshot.other_employee_deductions,s.currency)}</td><td className="net-value">{money(s.totals_snapshot.net_payable,s.currency)}</td></tr>)}
-        {!slips.length && <tr><td colSpan={4 + Number(socialEnabled) + Number(taxEnabled)} className="table-empty">لا توجد كشوف محفوظة. أنشئ التشغيل ثم نفّذ الحساب.</td></tr>}
+      <div className="payroll-table-wrap"><table className="payroll-table"><thead><tr><th>الموظف</th><th>الأجر الخام</th>{socialEnabled&&<th>اشتراك العامل</th>}{taxEnabled&&<th>ضريبة الدخل</th>}<th>اقتطاعات أخرى</th><th>الصافي المستحق</th><th>الكشف</th></tr></thead><tbody>
+        {slips.map(s=><>
+          <tr key={s.id}><td><b>{s.employee_name_snapshot}</b><small>{s.employee_code_snapshot}</small></td><td>{money(s.totals_snapshot.gross_earnings,s.currency)}</td>{socialEnabled&&<td>{money(s.totals_snapshot.employee_social_contribution,s.currency)}</td>}{taxEnabled&&<td>{money(s.totals_snapshot.income_tax,s.currency)}</td>}<td>{money(s.totals_snapshot.other_employee_deductions,s.currency)}</td><td className="net-value">{money(s.totals_snapshot.net_payable,s.currency)}</td><td><button className="slip-detail-button" onClick={()=>setExpandedSlipId(expandedSlipId===s.id?null:s.id)}>{expandedSlipId===s.id?"إخفاء":"عرض التفاصيل"}</button></td></tr>
+          {expandedSlipId===s.id && <tr key={`${s.id}-details`}><td colSpan={5 + Number(socialEnabled) + Number(taxEnabled)}><div className="slip-detail-panel">
+            <div className="slip-detail-heading"><b>كشف راتب تفصيلي · {s.employee_name_snapshot}</b><button className="secondary-action" onClick={()=>setPrintSlipId(s.id)}><Printer size={14}/> طباعة الكشف</button></div>
+            <div className="slip-detail-meta"><span>الفترة: {s.period_start} إلى {s.period_end}</span><span>رقم الموظف: {s.employee_code_snapshot}</span><span>القواعد: {s.rules_code_snapshot} · {s.rules_version_snapshot}</span></div>
+            <table className="slip-lines-table"><thead><tr><th>البيان</th><th>النوع</th><th>المبلغ</th><th>خاضع لـ CNAS</th><th>خاضع لـ IRG</th></tr></thead><tbody>
+              {(s.lines||[]).map((line,index)=><tr key={index}><td>{line.component_name_snapshot}<small>{line.component_code_snapshot}</small></td><td>{line.kind_snapshot==="earning"?"استحقاق":line.kind_snapshot==="employee_deduction"?"اقتطاع الموظف":"عبء المستخدم"}</td><td>{money(line.amount_snapshot,s.currency)}</td><td>{line.subject_to_social_security_snapshot?"نعم":"لا"}</td><td>{line.taxable_for_irg_snapshot?"نعم":"لا"}</td></tr>)}
+              {!s.lines?.length && <tr><td colSpan={5}>لا توجد تفاصيل عناصر محفوظة.</td></tr>}
+            </tbody></table>
+            <div className="slip-detail-totals">
+              <span>الأجر الخام <b>{money(s.totals_snapshot.gross_earnings,s.currency)}</b></span>
+              {socialEnabled&&<span>اشتراك العامل <b>{money(s.totals_snapshot.employee_social_contribution,s.currency)}</b></span>}
+              {socialEnabled&&<span>اشتراك المستخدم <b>{money(s.totals_snapshot.employer_social_contribution,s.currency)}</b></span>}
+              {taxEnabled&&<span>الوعاء الضريبي <b>{money(s.totals_snapshot.taxable_base,s.currency)}</b></span>}
+              {taxEnabled&&<span>ضريبة IRG <b>{money(s.totals_snapshot.income_tax,s.currency)}</b></span>}
+              <span>اقتطاعات أخرى <b>{money(s.totals_snapshot.other_employee_deductions,s.currency)}</b></span>
+              <span className="slip-net">الصافي المستحق <b>{money(s.totals_snapshot.net_payable,s.currency)}</b></span>
+              <span>تكلفة المستخدم <b>{money(s.totals_snapshot.total_employer_cost,s.currency)}</b></span>
+            </div>
+          </div></td></tr>}
+        </>)}
+        {!slips.length && <tr><td colSpan={5 + Number(socialEnabled) + Number(taxEnabled)} className="table-empty">لا توجد كشوف محفوظة. أنشئ التشغيل ثم نفّذ الحساب.</td></tr>}
       </tbody></table></div>
+      {printSlipId && (()=>{const s=slips.find(item=>item.id===printSlipId);return s?<div id="payslip-print-area" dir="rtl">
+        <h1>كشف الراتب</h1><h2>{s.employee_name_snapshot}</h2>
+        <p>رقم الموظف: {s.employee_code_snapshot} · الفترة: {s.period_start} إلى {s.period_end}</p>
+        <p>مجموعة القواعد: {s.rules_code_snapshot} · الإصدار: {s.rules_version_snapshot}</p>
+        <table><thead><tr><th>البيان</th><th>النوع</th><th>المبلغ</th></tr></thead><tbody>{(s.lines||[]).map((line,index)=><tr key={index}><td>{line.component_name_snapshot}</td><td>{line.kind_snapshot==="earning"?"استحقاق":line.kind_snapshot==="employee_deduction"?"اقتطاع الموظف":"عبء المستخدم"}</td><td>{money(line.amount_snapshot,s.currency)}</td></tr>)}</tbody></table>
+        <h3>ملخص الحساب</h3><p>الأجر الخام: {money(s.totals_snapshot.gross_earnings,s.currency)}</p>
+        <p>اشتراك العامل: {money(s.totals_snapshot.employee_social_contribution,s.currency)}</p><p>اشتراك المستخدم: {money(s.totals_snapshot.employer_social_contribution,s.currency)}</p>
+        <p>الوعاء الضريبي: {money(s.totals_snapshot.taxable_base,s.currency)}</p><p>ضريبة IRG: {money(s.totals_snapshot.income_tax,s.currency)}</p>
+        <p>اقتطاعات أخرى: {money(s.totals_snapshot.other_employee_deductions,s.currency)}</p>
+        <h2>الصافي المستحق: {money(s.totals_snapshot.net_payable,s.currency)}</h2>
+        <p>تكلفة المستخدم: {money(s.totals_snapshot.total_employer_cost,s.currency)}</p>
+        <footer>تم إنشاء هذا الكشف من نظام PAYROLL-DZ · {new Date().toLocaleDateString("ar-DZ")}</footer>
+      </div>:null})()}
     </section>}
     {loading && <div className="payroll-loading"><LoaderCircle className="spin"/> جارٍ تحميل بيانات الأجور...</div>}
   </div>;
