@@ -309,13 +309,13 @@ def download_attendance_template(
         ).order_by(Employee.employee_code.asc())
     ).all()
     last_day = monthrange(year, month)[1]
-    existing = set(db.execute(
+    existing = {(employee_id, work_date) for employee_id, work_date in db.execute(
         select(AttendanceRecord.employee_id, AttendanceRecord.work_date).where(
             AttendanceRecord.organization_id == organization_id,
             AttendanceRecord.work_date >= date(year, month, 1),
             AttendanceRecord.work_date <= date(year, month, last_day),
         )
-    ).all())
+    ).all()}
     # Default workweek: Sunday–Thursday. Existing records are omitted to avoid duplicate imports.
     workdays = []
     for day_number in range(1, last_day + 1):
@@ -335,7 +335,6 @@ def download_attendance_template(
             detail=f"النموذج يتضمن {len(pending)} سطراً؛ الحد الأقصى {MAX_ROWS}. نزّل النموذج على فترات أقصر.",
         )
 
-    workbook = load_workbook if False else None
     from openpyxl import Workbook
     book = Workbook()
     sheet = book.active
