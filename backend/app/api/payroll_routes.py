@@ -777,6 +777,19 @@ def preview_employee_payroll(
     except (ValueError, KeyError, TypeError) as exc:
         raise HTTPException(status_code=422, detail=f"تعذر حساب الراتب: {exc}") from exc
 
+    attendance_summary = {
+        "records_count": len(attendance),
+        "worked_hours": sum((record.worked_hours for record in attendance), Decimal("0")),
+        "approved_overtime_hours": sum((record.overtime_hours for record in attendance if record.overtime_approved), Decimal("0")),
+        "pending_overtime_hours": sum((record.overtime_hours for record in attendance if not record.overtime_approved), Decimal("0")),
+        "late_minutes": sum(record.late_minutes for record in attendance),
+        "early_leave_minutes": sum(record.early_leave_minutes for record in attendance),
+        "paid_absence_days": sum((record.absence_days for record in attendance if record.is_paid_absence), Decimal("0")),
+        "unpaid_absence_days": unpaid_absence_days,
+        "approved_paid_leaves_count": sum(1 for leave in approved_leaves if leave.is_paid),
+        "approved_unpaid_leaves_count": len(unpaid_leaves),
+    }
+
     return {
         "employee_id": employee.id,
         "employee_code": employee.employee_code,
@@ -788,6 +801,7 @@ def preview_employee_payroll(
         "rules_version": result.rules_version,
         "currency": rules_record.currency,
         "items": preview_items,
+        "attendance_summary": attendance_summary,
         **{
             field: getattr(result, field)
             for field in (
