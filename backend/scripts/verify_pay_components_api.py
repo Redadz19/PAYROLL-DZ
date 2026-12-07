@@ -183,6 +183,22 @@ with TestClient(app) as client:
     assert preview_data["net_payable"] == "36370.00"
     assert preview_data["rules_version"] == "1.0"
 
+    closed = client.patch(
+        f"/api/v1/payroll/employees/{employee_id}/components/{assigned.json()['id']}/close",
+        json={"effective_to": "2026-07-31"},
+        headers=admin_headers,
+    )
+    assert closed.status_code == 200, closed.text
+    assert closed.json()["effective_to"] == "2026-07-31"
+    assert client.get(
+        f"/api/v1/payroll/employees/{employee_id}/components?on_date=2026-07-31",
+        headers=reader_headers,
+    ).json()
+    assert client.get(
+        f"/api/v1/payroll/employees/{employee_id}/components?on_date=2026-08-01",
+        headers=reader_headers,
+    ).json() == []
+
     partial_assignment = {
         "pay_component_id": component_id,
         "amount": "5000.00",
