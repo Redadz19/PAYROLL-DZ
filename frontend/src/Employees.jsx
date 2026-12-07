@@ -3,6 +3,12 @@ import { Users, Plus, Search, RefreshCw, Pencil, UserRoundX, X, Save, LoaderCirc
 import EmployeeDocuments from "./EmployeeDocuments.jsx";
 
 const blank = { organization_id: "", employee_code: "", first_name_ar: "", last_name_ar: "", first_name_fr: "", last_name_fr: "", national_id: "", email: "", phone: "", hire_date: "" };
+const localDateValue = date => {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+};
 
 export default function Employees({ token, profile, apiRequest }) {
   const [organizations, setOrganizations] = useState([]);
@@ -24,17 +30,17 @@ export default function Employees({ token, profile, apiRequest }) {
   const [previewRuleId, setPreviewRuleId] = useState("");
   const [previewStart, setPreviewStart] = useState(() => {
     const now = new Date();
-    return new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
+    return localDateValue(new Date(now.getFullYear(), now.getMonth(), 1));
   });
   const [previewEnd, setPreviewEnd] = useState(() => {
     const now = new Date();
-    return new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().slice(0, 10);
+    return localDateValue(new Date(now.getFullYear(), now.getMonth() + 1, 0));
   });
   const [previewBusy, setPreviewBusy] = useState(false);
   const [salaryAssignments, setSalaryAssignments] = useState([]);
   const [salaryComponentId, setSalaryComponentId] = useState("");
   const [salaryAmount, setSalaryAmount] = useState("");
-  const [salaryStart, setSalaryStart] = useState(new Date().toISOString().slice(0, 10));
+  const [salaryStart, setSalaryStart] = useState(localDateValue(new Date()));
   const [salaryNotes, setSalaryNotes] = useState("");
   const [salaryBusy, setSalaryBusy] = useState(false);
   const [showNewComponent, setShowNewComponent] = useState(false);
