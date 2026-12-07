@@ -216,3 +216,6 @@
 .salary-table-wrap { overflow-x: auto; }
 @media (max-width: 900px) { .salary-assignment-form { grid-template-columns: repeat(2, minmax(140px, 1fr)); } .salary-new-component { grid-template-columns: repeat(2, minmax(140px, 1fr)); } }
 @media (max-width: 560px) { .salary-assignment-form, .salary-new-component { grid-template-columns: 1fr; } }
+
+
+.salary-guidance { grid-column: 1 / -1; margin: 0; color: #64748b; font-size: 12px; line-height: 1.7; }
