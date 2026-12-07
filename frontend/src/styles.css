@@ -221,6 +221,31 @@
 .salary-guidance { grid-column: 1 / -1; margin: 0; color: #64748b; font-size: 12px; line-height: 1.7; }
 
 
+
+/* Individual payroll preview */
+.salary-preview-section{margin:22px 0;padding:16px;border:1px solid #cbd9ed;border-radius:10px;background:#fbfdff}
+.salary-preview-title h3{display:flex;align-items:center;gap:8px;margin:0;color:#263b55;font-size:15px}
+.salary-preview-title p{margin:6px 0 14px;color:#718096;font-size:12px}
+.salary-preview-form{display:grid;grid-template-columns:minmax(220px,2fr) repeat(2,minmax(150px,1fr)) auto;gap:12px;align-items:end}
+.salary-preview-form label{display:flex;flex-direction:column;gap:6px;color:#475569;font-size:12px;font-weight:600}
+.salary-preview-form input,.salary-preview-form select{width:100%;min-height:40px;padding:8px;border:1px solid #d7dfeb;border-radius:8px;background:#fff;font:inherit}
+.salary-preview-warning{margin:12px 0 0;color:#9a6428;font-size:12px}
+.salary-preview-result{margin-top:16px;border:1px solid #e1e9f1;border-radius:9px;background:#fff;overflow:hidden}
+.salary-preview-meta{display:flex;gap:12px;flex-wrap:wrap;padding:12px 14px;background:#f5f8fc;color:#66788d;font-size:11px}
+.salary-preview-meta b{color:#243b55;font-size:13px}
+.salary-preview-totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:9px;padding:13px}
+.salary-preview-totals>div{padding:11px;border:1px solid #e7edf3;border-radius:8px;background:#f9fbfd}
+.salary-preview-totals small{display:block;margin-bottom:6px;color:#718096;font-size:10px}
+.salary-preview-totals b{color:#30465e;font-size:13px}
+.salary-preview-totals .net{background:#edf8f4;border-color:#b9dfd1}
+.salary-preview-totals .net b{color:#13745b;font-size:16px}
+.salary-preview-details{padding:12px 14px;border-top:1px solid #e7edf3}
+.salary-preview-details>b{display:block;margin-bottom:9px;color:#344b60;font-size:12px}
+.salary-preview-details .employee-table{min-width:620px}
+.salary-preview-details p,.salary-preview-details>small{display:block;margin:10px 0 0;color:#64748b;font-size:11px}
+@media(max-width:900px){.salary-preview-form{grid-template-columns:repeat(2,minmax(140px,1fr))}}
+@media(max-width:560px){.salary-preview-form{grid-template-columns:1fr}}
+
 /* Detailed employee payslips */
 .slip-detail-button { border: 1px solid #cbd8e8; border-radius: 7px; background: #f7faff; color: #24558a; padding: 7px 10px; cursor: pointer; white-space: nowrap; font: inherit; font-size: 12px; }
 .slip-detail-panel { padding: 18px; border: 1px solid #dce5f0; border-radius: 10px; background: #f8fafc; min-width: 620px; }
