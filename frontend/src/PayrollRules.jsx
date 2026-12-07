@@ -6,7 +6,7 @@ const blank = {
   organization_id: "", code: "DZ-GENERAL", version: "1.0", name_ar: "القواعد العامة للأجور",
   effective_from: today, effective_to: "", enable_social_security: true, enable_income_tax: true,
   employee_social_rate: "", employer_social_rate: "", social_security_ceiling: "",
-  tax_brackets: '[\n  { "lower": 0, "upper": null, "rate_percent": 0 }\n]',
+  tax_brackets: '[]',
   deduct_employee_social_from_tax_base: true, taxable_base_deduction: "0",
   tax_relief_percent: "0", tax_relief_cap: "",
   proration_method: "none", weekly_rest_days: "4,5",
@@ -56,6 +56,15 @@ export default function PayrollRules({ token, profile, apiRequest }) {
       }
       if (form.enable_income_tax) {
         config.tax_brackets = JSON.parse(form.tax_brackets);
+        if (!Array.isArray(config.tax_brackets) || !config.tax_brackets.length) throw new Error("أدخل شريحة ضريبية واحدة على الأقل.");
+        for (const bracket of config.tax_brackets) {
+          const lower = Number(bracket.lower), rate = Number(bracket.rate_percent);
+          const upper = bracket.upper === null ? null : Number(bracket.upper);
+          if (!Number.isFinite(lower) || lower < 0 || !Number.isFinite(rate) || rate < 0 || rate > 100 ||
+              (upper !== null && (!Number.isFinite(upper) || upper <= lower))) {
+            throw new Error("تحقق من حدود شرائح IRG ونسبها؛ يجب أن تكون النسبة بين 0 و100.");
+          }
+        }
         config.taxable_base_deduction = Number(form.taxable_base_deduction || 0);
         config.tax_relief_percent = Number(form.tax_relief_percent || 0);
         if (form.tax_relief_cap !== "") config.tax_relief_cap = Number(form.tax_relief_cap);
