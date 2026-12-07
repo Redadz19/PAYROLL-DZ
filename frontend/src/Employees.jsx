@@ -161,19 +161,43 @@ export default function Employees({ token, profile, apiRequest }) {
     if (!salaryEmployee || !salaryComponentId || !salaryAmount || Number(salaryAmount) < 0) return;
     setSalaryBusy(true); setError(""); setNotice("");
     try {
+      const componentId = Number(salaryComponentId);
+      const nextStart = new Date(`${salaryStart}T00:00:00Z`);
+      nextStart.setUTCDate(nextStart.getUTCDate() - 1);
+      const previousEnd = nextStart.toISOString().slice(0, 10);
+      const assignmentsToClose = salaryAssignments.filter(item =>
+        item.pay_component_id === componentId &&
+        (!item.effective_to || item.effective_to >= salaryStart)
+      );
+      const closedIds = new Set();
+      for (const previous of assignmentsToClose) {
+        if (previous.effective_from > previousEnd) {
+          throw new Error("تاريخ بداية الأجر الجديد يتعارض مع إسناد سابق. راجع تواريخ السريان أولاً.");
+        }
+        const closed = await apiRequest(`/payroll/employees/${salaryEmployee.id}/components/${previous.id}/close`, token, {
+          method: "PATCH",
+          body: JSON.stringify({ effective_to: previousEnd })
+        });
+        closedIds.add(closed.id);
+      }
       const created = await apiRequest(`/payroll/employees/${salaryEmployee.id}/components`, token, {
         method: "POST",
         body: JSON.stringify({
-          pay_component_id: Number(salaryComponentId),
+          pay_component_id: componentId,
           amount: Number(salaryAmount),
           effective_from: salaryStart,
           effective_to: null,
           notes: salaryNotes || null
         })
       });
-      setSalaryAssignments(rows => [created, ...rows]);
+      setSalaryAssignments(rows => [
+        created,
+        ...rows.map(item => closedIds.has(item.id) ? { ...item, effective_to: previousEnd } : item)
+      ]);
       setSalaryAmount(""); setSalaryNotes("");
-      setNotice("تم إسناد عنصر الأجر إلى الموظف بنجاح.");
+      setNotice(assignmentsToClose.length
+        ? "تم تحديث الأجر مع حفظ نهاية سريان القيمة السابقة."
+        : "تم إسناد عنصر الأجر إلى الموظف بنجاح.");
     } catch (e) { setError(e.message); }
     finally { setSalaryBusy(false); }
   }
