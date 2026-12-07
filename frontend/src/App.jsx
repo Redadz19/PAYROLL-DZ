@@ -23,8 +23,9 @@ const menu = [
 ];
 
 async function apiRequest(path, token, options = {}) {
+  const { responseType, ...requestOptions } = options;
   const response = await fetch(`${API_BASE}/api/v1${path}`, {
-    ...options,
+    ...requestOptions,
     headers: {
       ...(options.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -38,6 +39,7 @@ async function apiRequest(path, token, options = {}) {
     throw new Error(message);
   }
   if (response.status === 204) return null;
+  if (responseType === "blob") return response.blob();
   return response.json();
 }
 
