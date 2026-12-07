@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - feature/hr-platform-foundation
+      - feature/employee-salary-management
     paths:
       - "backend/**"
       - "frontend/**"
