@@ -285,12 +285,24 @@ with TestClient(app) as client:
             first_name_ar="موظف", last_name_ar="منتصف الشهر",
             hire_date=date(2026, 9, 16), employment_status="active",
         )
-        db.add(employee_three)
+        terminated_employee = Employee(
+            organization_id=org_id, employee_code="CYCLE-004",
+            first_name_ar="موظف", last_name_ar="منتهية خدمته",
+            hire_date=date(2025, 1, 1), employment_status="terminated",
+            employment_end_date=date(2026, 9, 15),
+        )
+        db.add_all([employee_three, terminated_employee])
         db.flush()
-        db.add(EmployeePayComponent(
-            employee_id=employee_three.id, pay_component_id=base_component.id,
-            amount="30000.00", effective_from=date(2026, 9, 1), effective_to=None,
-        ))
+        db.add_all([
+            EmployeePayComponent(
+                employee_id=employee_three.id, pay_component_id=base_component.id,
+                amount="30000.00", effective_from=date(2026, 9, 1), effective_to=None,
+            ),
+            EmployeePayComponent(
+                employee_id=terminated_employee.id, pay_component_id=base_component.id,
+                amount="30000.00", effective_from=date(2026, 1, 1), effective_to=None,
+            ),
+        ])
         proration_rules = PayrollRuleSetRecord(
             organization_id=org_id, code="CYCLE-PRORATION-TEST", version="1.0",
             name_ar="قواعد تناسب وغياب اختبارية", effective_from=date(2026, 1, 1),
@@ -309,7 +321,9 @@ with TestClient(app) as client:
         )
         db.add(proration_rules)
         db.flush()
-        employee_two_id, employee_three_id, proration_rule_id = employee_two.id, employee_three.id, proration_rules.id
+        employee_two_id, employee_three_id, terminated_employee_id, proration_rule_id = (
+            employee_two.id, employee_three.id, terminated_employee.id, proration_rules.id
+        )
         db.commit()
 
     attendance = client.post(
@@ -434,7 +448,7 @@ with TestClient(app) as client:
         f"/api/v1/payroll/runs/{september_run_id}/calculate", headers=admin_headers
     )
     assert september_calculation.status_code == 200, september_calculation.text
-    assert september_calculation.json()["totals_snapshot"]["gross_earnings"] == "87000.00"
+    assert september_calculation.json()["totals_snapshot"]["gross_earnings"] == "102000.00"
     september_slips = client.get(
         f"/api/v1/payroll/runs/{september_run_id}/payslips", headers=admin_headers
     ).json()
@@ -450,6 +464,9 @@ with TestClient(app) as client:
     assert slip_three["totals_snapshot"]["other_employee_deductions"] == "500.00"
     assert slip_three["attendance_snapshot"][0]["absence_days"] == "1.0"
     assert any(line["component_code_snapshot"] == "ABSENCE" for line in slip_three["lines"])
+    terminated_slip = next(item for item in september_slips if item["employee_id"] == terminated_employee_id)
+    assert terminated_slip["totals_snapshot"]["gross_earnings"] == "15000.00"
+    assert terminated_slip["totals_snapshot"]["net_payable"] == "12975.00"
 
     # Declaration worksheets are available only from an approved payroll run.
     assert client.get(
