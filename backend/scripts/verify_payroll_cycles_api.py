@@ -436,7 +436,8 @@ with TestClient(app) as client:
     )
     assert preview.status_code == 200, preview.text
     assert str(preview.json()["gross_earnings"]) == "15000.00"
-    assert str(preview.json()["other_employee_deductions"]) == "500.00"
+    # One unpaid absence day within a 15-day employment window deducts 1/15 of the prorated base.
+    assert str(preview.json()["other_employee_deductions"]) == "1000.00"
 
     terminated_preview = client.get(
         f"/api/v1/payroll/employees/{terminated_employee_id}/preview",
@@ -473,7 +474,7 @@ with TestClient(app) as client:
     )
     slip_three = next(item for item in september_slips if item["employee_id"] == employee_three_id)
     assert slip_three["totals_snapshot"]["gross_earnings"] == "15000.00"
-    assert slip_three["totals_snapshot"]["other_employee_deductions"] == "500.00"
+    assert slip_three["totals_snapshot"]["other_employee_deductions"] == "1000.00"
     assert slip_three["attendance_snapshot"][0]["absence_days"] == "1.0"
     assert any(line["component_code_snapshot"] == "ABSENCE" for line in slip_three["lines"])
     terminated_slip = next(item for item in september_slips if item["employee_id"] == terminated_employee_id)
