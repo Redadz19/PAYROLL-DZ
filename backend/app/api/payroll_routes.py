@@ -1,13 +1,13 @@
 from datetime import date as date_type, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.auth_dependencies import get_current_active_user, require_permissions
-from app.db.models import AttendanceRecord, AuditLog, Employee, EmployeePayComponent, LeaveRequest, Organization, PayComponent, PayrollRuleSetRecord, User, WorkCalendarException
+from app.db.models import AttendanceRecord, AuditLog, Employee, EmployeePayComponent, LeaveRequest, Organization, PayComponent, PayrollRuleSetRecord, PayrollRun, User, WorkCalendarException
 from app.db.session import get_db
 from app.schemas.payroll import (
     EmployeePayComponentCreate, EmployeePayComponentRead, EmployeePayComponentClose, PayComponentCreate,
@@ -280,6 +280,55 @@ def update_payroll_rule_draft(
         raise HTTPException(status_code=409, detail="رمز المجموعة وإصدارها مستخدمان مسبقاً") from exc
     db.refresh(record)
     return record
+
+
+@router.delete("/rules/{rule_set_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_unused_payroll_rule_set(
+    rule_set_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("hr:write")),
+):
+    """Delete a ruleset only when no payroll run has ever referenced it."""
+    record = db.scalar(
+        select(PayrollRuleSetRecord).where(
+            PayrollRuleSetRecord.id == rule_set_id
+        ).with_for_update()
+    )
+    if record is None:
+        raise HTTPException(status_code=404, detail="مجموعة قواعد الأجور غير موجودة")
+    if record.organization_id is None and not current_user.is_superuser:
+        raise HTTPException(status_code=403, detail="حذف مجموعات القواعد العامة متاح للمشرف الأعلى فقط")
+    if not current_user.is_superuser and record.organization_id != current_user.organization_id:
+        raise HTTPException(status_code=403, detail="لا يمكنك حذف قواعد مؤسسة أخرى")
+
+    used_run_id = db.scalar(
+        select(PayrollRun.id).where(PayrollRun.rule_set_id == record.id).limit(1)
+    )
+    if used_run_id is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="لا يمكن حذف مجموعة القواعد لأنها مرتبطة بتشغيل رواتب. احتفظ بها للسجل التاريخي.",
+        )
+
+    rule_label = f"{record.code} الإصدار {record.version}"
+    db.delete(record)
+    db.add(AuditLog(
+        user_id=current_user.id,
+        organization_id=record.organization_id,
+        action="delete",
+        entity_type="payroll_rule_set",
+        entity_id=str(rule_set_id),
+        details=f"حذف مجموعة قواعد غير مستخدمة: {rule_label}",
+    ))
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="تعذر الحذف لأن مجموعة القواعد أصبحت مرتبطة ببيانات رواتب؛ لم تُحذف.",
+        ) from exc
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/rules/{rule_set_id}/clone-modules", response_model=PayrollRuleSetRead, status_code=status.HTTP_201_CREATED)
