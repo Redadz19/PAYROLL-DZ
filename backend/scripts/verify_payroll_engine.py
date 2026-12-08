@@ -119,4 +119,20 @@ assert both_off.gross_earnings == result.gross_earnings
 assert both_off.net_payable == Decimal("41000.00")
 assert both_off.total_employer_cost == Decimal("42500.00")
 
+# Never produce a negative payable amount: over-deductions must be corrected first.
+over_deducted = PayrollInput(
+    employee_id=8,
+    period_start=date(2026, 5, 1),
+    period_end=date(2026, 5, 31),
+    items=(
+        PayItem("BASE", "Base salary", Decimal("1000"), "earning"),
+        PayItem("ADV", "Advance", Decimal("1200"), "employee_deduction"),
+    ),
+)
+try:
+    calculate_payroll(over_deducted, both_off_rules)
+    raise AssertionError("Over-deduction resulting in a negative net salary was accepted")
+except ValueError as exc:
+    assert "اقتطاعات الموظف" in str(exc)
+
 print("Payroll engine checks passed.")
