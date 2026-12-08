@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Settings2, Plus, RefreshCw, ShieldCheck, FileText, CheckCircle2, AlertTriangle } from "lucide-react";
 
-const today = new Date().toISOString().slice(0, 10);
+const now = new Date();
+const today = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}-${String(now.getDate()).padStart(2,"0")}`;
 const blank = {
   organization_id: "", code: "DZ-GENERAL", version: "1.0", name_ar: "القواعد العامة للأجور",
   effective_from: today, effective_to: "", enable_social_security: true, enable_income_tax: true,
