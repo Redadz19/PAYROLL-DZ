@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Settings2, Plus, RefreshCw, ShieldCheck, FileText, CheckCircle2, AlertTriangle, Pencil, X, Save } from "lucide-react";
+import { Settings2, Plus, RefreshCw, ShieldCheck, FileText, CheckCircle2, AlertTriangle, Pencil, X, Save, Trash2 } from "lucide-react";
 
 const now = new Date();
 const today = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}-${String(now.getDate()).padStart(2,"0")}`;
@@ -143,6 +143,20 @@ export default function PayrollRules({ token, profile, apiRequest }) {
     finally { setBusy(false); }
   }
 
+
+  async function deleteRule(rule) {
+    const usedWarning = "إذا كانت المجموعة مرتبطة بتشغيل رواتب فلن يسمح النظام بحذفها.";
+    if (!window.confirm(`حذف مجموعة القواعد «${rule.name_ar}» الإصدار ${rule.version}؟\\n${usedWarning}\\nلا يمكن التراجع عن الحذف.`)) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await apiRequest(`/payroll/rules/${rule.id}`, token, {method:"DELETE"});
+      if (editingId === rule.id) resetForm();
+      setNotice(`تم حذف مجموعة القواعد غير المستخدمة ${rule.code} · ${rule.version}.`);
+      await load();
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  }
+
   return <div className="payroll-page" dir="rtl">
     <div className="page-heading">
       <div><small>إعدادات محرك الأجور</small><h1>مجموعات القواعد</h1><p>إنشاء إصدارات مؤرخة لقواعد CNAS وIRG ومراجعتها واعتمادها.</p></div>
@@ -201,7 +215,7 @@ export default function PayrollRules({ token, profile, apiRequest }) {
     <section className="payroll-panel">
       <div className="payroll-panel-head"><div><FileText/><span><b>المجموعات والإصدارات</b><small>المسودات لا تستخدم في حساب الرواتب.</small></span></div></div>
       <div className="payroll-table-wrap"><table className="payroll-table"><thead><tr><th>المجموعة</th><th>الإصدار</th><th>السريان</th><th>الحالة</th><th>CNAS</th><th>IRG</th><th>الإجراء</th></tr></thead><tbody>
-        {rules.map(r=><tr key={r.id}><td><b>{r.name_ar}</b><small>{r.code} · #{r.id}</small></td><td>{r.version}</td><td>{r.effective_from} إلى {r.effective_to || "مفتوح"}</td><td>{r.status==="validated"?"معتمدة":"مسودة"}</td><td>{r.calculation_config?.enable_social_security===false?"معطل":"مفعل"}</td><td>{r.calculation_config?.enable_income_tax===false?"معطل":"مفعل"}</td><td><div className="payroll-actions">{r.status==="draft" && canWrite && (profile.is_superuser || r.organization_id===profile.organization_id) && <button className="secondary-action" onClick={()=>editDraft(r)} disabled={busy}><Pencil size={14}/> تعديل</button>}{r.status==="draft" && profile.is_superuser && <button className="primary-action" onClick={()=>approve(r)} disabled={busy}><CheckCircle2 size={14}/> مراجعة واعتماد</button>}{r.status!=="draft" && "—"}</div></td></tr>)}
+        {rules.map(r=><tr key={r.id}><td><b>{r.name_ar}</b><small>{r.code} · #{r.id}</small></td><td>{r.version}</td><td>{r.effective_from} إلى {r.effective_to || "مفتوح"}</td><td>{r.status==="validated"?"معتمدة":"مسودة"}</td><td>{r.calculation_config?.enable_social_security===false?"معطل":"مفعل"}</td><td>{r.calculation_config?.enable_income_tax===false?"معطل":"مفعل"}</td><td><div className="payroll-actions">{r.status==="draft" && canWrite && (profile.is_superuser || r.organization_id===profile.organization_id) && <button className="secondary-action" onClick={()=>editDraft(r)} disabled={busy}><Pencil size={14}/> تعديل</button>}{r.status==="draft" && profile.is_superuser && <button className="primary-action" onClick={()=>approve(r)} disabled={busy}><CheckCircle2 size={14}/> مراجعة واعتماد</button>}{canWrite && (profile.is_superuser || (r.organization_id && r.organization_id===profile.organization_id)) && <button className="secondary-action danger-action" onClick={()=>deleteRule(r)} disabled={busy}><Trash2 size={14}/> حذف</button>}</div></td></tr>)}}
         {!rules.length && <tr><td colSpan={7} className="table-empty">لا توجد مجموعات قواعد مسجلة لهذه المؤسسة.</td></tr>}
       </tbody></table></div>
     </section>
