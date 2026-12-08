@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Settings2, Plus, RefreshCw, ShieldCheck, FileText, CheckCircle2, AlertTriangle } from "lucide-react";
+import { Settings2, Plus, RefreshCw, ShieldCheck, FileText, CheckCircle2, AlertTriangle, Pencil, X, Save } from "lucide-react";
 
 const now = new Date();
 const today = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}-${String(now.getDate()).padStart(2,"0")}`;
@@ -22,6 +22,7 @@ export default function PayrollRules({ token, profile, apiRequest }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [editingId, setEditingId] = useState(null);
   const canWrite = profile.is_superuser || profile.permissions?.includes("hr:write");
 
   function set(key, value) { setForm(old => ({...old, [key]: value})); }
@@ -39,6 +40,40 @@ export default function PayrollRules({ token, profile, apiRequest }) {
   }
 
   useEffect(() => { load(); }, [token]);
+
+  function resetForm() {
+    setEditingId(null);
+    setForm({...blank, organization_id: profile.organization_id ? String(profile.organization_id) : (organizations[0] ? String(organizations[0].id) : "")});
+  }
+
+  function editDraft(rule) {
+    const config = rule.calculation_config || {};
+    const source = (rule.legal_sources || [])[0] || {};
+    setEditingId(rule.id);
+    setForm({
+      ...blank,
+      organization_id: rule.organization_id ? String(rule.organization_id) : "",
+      code: rule.code, version: rule.version, name_ar: rule.name_ar,
+      effective_from: rule.effective_from, effective_to: rule.effective_to || "",
+      enable_social_security: config.enable_social_security !== false,
+      enable_income_tax: config.enable_income_tax !== false,
+      employee_social_rate: config.employee_social_rate ?? "",
+      employer_social_rate: config.employer_social_rate ?? "",
+      social_security_ceiling: config.social_security_ceiling ?? "",
+      tax_brackets: JSON.stringify(config.tax_brackets || [], null, 2),
+      deduct_employee_social_from_tax_base: config.deduct_employee_social_from_tax_base !== false,
+      taxable_base_deduction: config.taxable_base_deduction ?? "0",
+      tax_relief_percent: config.tax_relief_percent ?? "0",
+      tax_relief_cap: config.tax_relief_cap ?? "",
+      proration_method: config.proration_method || "none",
+      weekly_rest_days: (config.weekly_rest_days || []).join(","),
+      source_title: source.title || "", issuing_authority: source.issuing_authority || "",
+      legal_reference: source.legal_reference || "", publication_date: source.publication_date || "",
+      source_effective_date: source.effective_date || rule.effective_from,
+      source_url: source.url || "", source_notes: source.notes || "", verification_note: rule.verification_note || ""
+    });
+    setError(""); setNotice(`تعديل مسودة المجموعة #${rule.id}. لا يمكن تعديل الإصدارات المعتمدة.`);
+  }
 
   async function createDraft(event) {
     event.preventDefault(); setBusy(true); setError(""); setNotice("");
@@ -82,8 +117,11 @@ export default function PayrollRules({ token, profile, apiRequest }) {
           notes: form.source_notes.trim() || null
         }]
       };
-      const created = await apiRequest("/payroll/rules", token, {method:"POST", body:JSON.stringify(payload)});
-      setNotice(`تم إنشاء المسودة رقم ${created.id}. راجع القيم والمراجع قبل اعتمادها.`);
+      const saved = editingId
+        ? await apiRequest(`/payroll/rules/${editingId}`, token, {method:"PATCH", body:JSON.stringify(payload)})
+        : await apiRequest("/payroll/rules", token, {method:"POST", body:JSON.stringify(payload)});
+      setNotice(editingId ? `تم تحديث المسودة رقم ${saved.id}.` : `تم إنشاء المسودة رقم ${saved.id}. راجع القيم والمراجع قبل اعتمادها.`);
+      resetForm();
       await load();
     } catch (e) { setError(e.message || "تحقق من القيم المدخلة، ومن صيغة شرائح IRG."); }
     finally { setBusy(false); }
@@ -109,7 +147,7 @@ export default function PayrollRules({ token, profile, apiRequest }) {
     {error && <div className="payroll-alert error">{error}</div>}
     {notice && <div className="payroll-alert success">{notice}</div>}
     <section className="payroll-panel">
-      <div className="payroll-panel-head"><div><Settings2/><span><b>إنشاء مجموعة قواعد جديدة</b><small>تُحفظ أولاً كمسودة ولا تدخل في الحساب قبل الاعتماد.</small></span></div></div>
+      <div className="payroll-panel-head"><div><Settings2/><span><b>{editingId ? `تعديل مسودة المجموعة #${editingId}` : "إنشاء مجموعة قواعد جديدة"}</b><small>تُحفظ أولاً كمسودة ولا تدخل في الحساب قبل الاعتماد.</small></span></div>{editingId && <button type="button" className="secondary-action" onClick={resetForm}><X size={14}/> إلغاء التعديل</button>}</div>
       {!canWrite && <div className="payroll-alert">ليس لديك صلاحية إنشاء مجموعات القواعد.</div>}
       {canWrite && <form onSubmit={createDraft}>
         <div className="payroll-controls">
@@ -153,13 +191,13 @@ export default function PayrollRules({ token, profile, apiRequest }) {
           <label style={{minWidth:"100%"}}>ملاحظات المرجع<textarea rows={2} value={form.source_notes} onChange={e=>set("source_notes",e.target.value)}/></label>
         </div>
         <div className="payroll-alert"><AlertTriangle size={16}/> لا تعتمد المجموعة قبل مطابقة النسب وشرائح الضريبة مع النصوص الرسمية السارية ومراجعتها من مختص.</div>
-        <button className="primary-action" disabled={busy}><Plus size={16}/> حفظ كمسودة</button>
+        <div className="payroll-actions"><button className="primary-action" disabled={busy}>{editingId ? <><Save size={16}/> حفظ التعديلات</> : <><Plus size={16}/> حفظ كمسودة</>}</button>{editingId && <button type="button" className="secondary-action" onClick={resetForm} disabled={busy}>إلغاء</button>}</div>
       </form>}
     </section>
     <section className="payroll-panel">
       <div className="payroll-panel-head"><div><FileText/><span><b>المجموعات والإصدارات</b><small>المسودات لا تستخدم في حساب الرواتب.</small></span></div></div>
       <div className="payroll-table-wrap"><table className="payroll-table"><thead><tr><th>المجموعة</th><th>الإصدار</th><th>السريان</th><th>الحالة</th><th>CNAS</th><th>IRG</th><th>الإجراء</th></tr></thead><tbody>
-        {rules.map(r=><tr key={r.id}><td><b>{r.name_ar}</b><small>{r.code} · #{r.id}</small></td><td>{r.version}</td><td>{r.effective_from} إلى {r.effective_to || "مفتوح"}</td><td>{r.status==="validated"?"معتمدة":"مسودة"}</td><td>{r.calculation_config?.enable_social_security===false?"معطل":"مفعل"}</td><td>{r.calculation_config?.enable_income_tax===false?"معطل":"مفعل"}</td><td>{r.status==="draft" && profile.is_superuser ? <button className="primary-action" onClick={()=>approve(r)} disabled={busy}><CheckCircle2 size={14}/> مراجعة واعتماد</button> : "—"}</td></tr>)}
+        {rules.map(r=><tr key={r.id}><td><b>{r.name_ar}</b><small>{r.code} · #{r.id}</small></td><td>{r.version}</td><td>{r.effective_from} إلى {r.effective_to || "مفتوح"}</td><td>{r.status==="validated"?"معتمدة":"مسودة"}</td><td>{r.calculation_config?.enable_social_security===false?"معطل":"مفعل"}</td><td>{r.calculation_config?.enable_income_tax===false?"معطل":"مفعل"}</td><td><div className="payroll-actions">{r.status==="draft" && canWrite && <button className="secondary-action" onClick={()=>editDraft(r)} disabled={busy}><Pencil size={14}/> تعديل</button>}{r.status==="draft" && profile.is_superuser && <button className="primary-action" onClick={()=>approve(r)} disabled={busy}><CheckCircle2 size={14}/> مراجعة واعتماد</button>}{r.status!=="draft" && "—"}</div></td></tr>)}
         {!rules.length && <tr><td colSpan={7} className="table-empty">لا توجد مجموعات قواعد مسجلة لهذه المؤسسة.</td></tr>}
       </tbody></table></div>
     </section>
