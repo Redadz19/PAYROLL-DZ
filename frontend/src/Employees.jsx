@@ -184,7 +184,7 @@ export default function Employees({ token, profile, apiRequest }) {
     setSalaryBusy(true); setError(""); setNotice("");
     try {
       const componentId = Number(salaryComponentId);
-      const created = await apiRequest(`/payroll/employees/${salaryEmployee.id}/components/replace`, token, {
+      await apiRequest(`/payroll/employees/${salaryEmployee.id}/components/replace`, token, {
         method: "POST",
         body: JSON.stringify({
           pay_component_id: componentId,
