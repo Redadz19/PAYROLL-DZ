@@ -7,8 +7,10 @@ const statuses = [
   ["rest_day","يوم راحة"],["holiday","عطلة رسمية"]
 ];
 const today = new Date();
-const monthStart = new Date(today.getFullYear(), today.getMonth(), 1).toISOString().slice(0,10);
-const monthEnd = new Date(today.getFullYear(), today.getMonth()+1, 0).toISOString().slice(0,10);
+const localDateValue = date => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-${String(date.getDate()).padStart(2,"0")}`;
+const todayValue = localDateValue(today);
+const monthStart = localDateValue(new Date(today.getFullYear(), today.getMonth(), 1));
+const monthEnd = localDateValue(new Date(today.getFullYear(), today.getMonth()+1, 0));
 
 export default function Attendance({ token, profile, apiRequest }) {
   const [organizations,setOrganizations]=useState([]);
@@ -18,11 +20,11 @@ export default function Attendance({ token, profile, apiRequest }) {
   const [leaveRequests,setLeaveRequests]=useState([]);
   const [workSchedules,setWorkSchedules]=useState([]);
   const [editingScheduleId,setEditingScheduleId]=useState(null);
-  const [scheduleForm,setScheduleForm]=useState({employee_id:"",weekday:"0",start_time:"08:00",end_time:"16:00",break_minutes:"60",grace_period_minutes:"10",effective_from:today.toISOString().slice(0,10),effective_to:""});
-  const [leaveForm,setLeaveForm]=useState({employee_id:"",leave_type:"annual",start_date:today.toISOString().slice(0,10),end_date:today.toISOString().slice(0,10),requested_days:"1",is_paid:true,reason:""});
+  const [scheduleForm,setScheduleForm]=useState({employee_id:"",weekday:"0",start_time:"08:00",end_time:"16:00",break_minutes:"60",grace_period_minutes:"10",effective_from:todayValue,effective_to:""});
+  const [leaveForm,setLeaveForm]=useState({employee_id:"",leave_type:"annual",start_date:todayValue,end_date:todayValue,requested_days:"1",is_paid:true,reason:""});
   const [dateFrom,setDateFrom]=useState(monthStart);
   const [dateTo,setDateTo]=useState(monthEnd);
-  const [form,setForm]=useState({employee_id:"",work_date:today.toISOString().slice(0,10),status:"present",worked_hours:"8",overtime_hours:"0",absence_days:"0",is_paid_absence:true,notes:""});
+  const [form,setForm]=useState({employee_id:"",work_date:todayValue,status:"present",worked_hours:"8",overtime_hours:"0",absence_days:"0",is_paid_absence:true,notes:""});
   const [busy,setBusy]=useState(false);
   const [loading,setLoading]=useState(true);
   const [error,setError]=useState("");
