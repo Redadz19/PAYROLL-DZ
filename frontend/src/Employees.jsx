@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Users, Plus, Search, RefreshCw, Pencil, UserRoundX, X, Save, LoaderCircle, FolderOpen, Wallet, CalendarDays, Calculator, Eye } from "lucide-react";
 import EmployeeDocuments from "./EmployeeDocuments.jsx";
 
-const blank = { organization_id: "", employee_code: "", first_name_ar: "", last_name_ar: "", first_name_fr: "", last_name_fr: "", national_id: "", email: "", phone: "", hire_date: "" };
+const blank = { organization_id: "", employee_code: "", first_name_ar: "", last_name_ar: "", first_name_fr: "", last_name_fr: "", national_id: "", email: "", phone: "", hire_date: "", employment_end_date: "", employment_status: "active" };
 const localDateValue = date => {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -108,7 +108,9 @@ export default function Employees({ token, profile, apiRequest }) {
       national_id: employee.national_id || "",
       email: employee.email || "",
       phone: employee.phone || "",
-      hire_date: employee.hire_date || ""
+      hire_date: employee.hire_date || "",
+      employment_end_date: employee.employment_end_date || "",
+      employment_status: employee.employment_status || "active"
     });
     setError(""); setNotice(""); setShowForm(true);
   }
@@ -116,7 +118,7 @@ export default function Employees({ token, profile, apiRequest }) {
   async function submit(event) {
     event.preventDefault();
     setBusy(true); setError(""); setNotice("");
-    const payload = { ...form, organization_id: Number(form.organization_id), hire_date: form.hire_date || null, first_name_fr: form.first_name_fr || null, last_name_fr: form.last_name_fr || null, national_id: form.national_id || null, email: form.email || null, phone: form.phone || null };
+    const payload = { ...form, organization_id: Number(form.organization_id), hire_date: form.hire_date || null, employment_end_date: form.employment_end_date || null, first_name_fr: form.first_name_fr || null, last_name_fr: form.last_name_fr || null, national_id: form.national_id || null, email: form.email || null, phone: form.phone || null };
     try {
       if (editing) {
         delete payload.organization_id;
@@ -267,6 +269,8 @@ export default function Employees({ token, profile, apiRequest }) {
       <label>اللقب بالفرنسية<input value={form.last_name_fr} onChange={e=>setForm({...form,last_name_fr:e.target.value})}/></label>
       <label>رقم التعريف الوطني<input value={form.national_id} onChange={e=>setForm({...form,national_id:e.target.value})}/></label>
       <label>تاريخ التوظيف<input type="date" value={form.hire_date} onChange={e=>setForm({...form,hire_date:e.target.value})}/></label>
+      <label>الحالة المهنية<select value={form.employment_status} onChange={e=>setForm({...form,employment_status:e.target.value,employment_end_date:["terminated","retired"].includes(e.target.value)?form.employment_end_date:""})}><option value="active">نشط</option><option value="suspended">موقوف</option><option value="terminated">منتهية الخدمة</option><option value="retired">متقاعد</option></select></label>
+      {(["terminated","retired"].includes(form.employment_status)) && <label>تاريخ نهاية الخدمة *<input type="date" required value={form.employment_end_date} onChange={e=>setForm({...form,employment_end_date:e.target.value})}/></label>}
       <label>البريد الإلكتروني<input type="email" value={form.email} onChange={e=>setForm({...form,email:e.target.value})}/></label>
       <label>رقم الهاتف<input value={form.phone} onChange={e=>setForm({...form,phone:e.target.value})}/></label>
       <div className="employee-form-actions"><button type="button" className="cancel" onClick={()=>setShowForm(false)}>إلغاء</button><button type="submit" className="add" disabled={busy}>{busy?<LoaderCircle className="spin"/>:<Save/>}{editing?" حفظ التعديلات":" حفظ الموظف"}</button></div>
