@@ -494,6 +494,82 @@ def assign_employee_pay_component(
     return assignment
 
 
+@router.post(
+    "/employees/{employee_id}/components/replace",
+    response_model=EmployeePayComponentRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def replace_employee_pay_component(
+    employee_id: int,
+    payload: EmployeePayComponentCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("hr:write")),
+):
+    """Atomically close overlapping earlier assignments and create the replacement."""
+    employee = db.scalar(
+        select(Employee).where(Employee.id == employee_id).with_for_update()
+    )
+    if employee is None:
+        raise HTTPException(status_code=404, detail="الموظف غير موجود")
+    _ensure_org_access(current_user, employee.organization_id)
+
+    component = db.get(PayComponent, payload.pay_component_id)
+    if component is None or component.organization_id != employee.organization_id:
+        raise HTTPException(status_code=404, detail="عنصر الأجر غير موجود ضمن مؤسسة الموظف")
+    if not component.is_active:
+        raise HTTPException(status_code=409, detail="لا يمكن إسناد عنصر أجر مؤرشف")
+
+    overlap_query = select(EmployeePayComponent).where(
+        EmployeePayComponent.employee_id == employee_id,
+        EmployeePayComponent.pay_component_id == component.id,
+        or_(
+            EmployeePayComponent.effective_to.is_(None),
+            EmployeePayComponent.effective_to >= payload.effective_from,
+        ),
+    )
+    if payload.effective_to is not None:
+        overlap_query = overlap_query.where(
+            EmployeePayComponent.effective_from <= payload.effective_to
+        )
+    overlapping = db.scalars(
+        overlap_query.order_by(EmployeePayComponent.effective_from).with_for_update()
+    ).all()
+
+    # Never silently truncate a later-dated assignment: that requires an explicit correction.
+    if any(item.effective_from >= payload.effective_from for item in overlapping):
+        raise HTTPException(
+            status_code=409,
+            detail="يوجد إسناد يبدأ في تاريخ التغيير أو بعده. راجع التسلسل الزمني قبل الاستبدال.",
+        )
+
+    previous_end = payload.effective_from - timedelta(days=1)
+    for previous in overlapping:
+        previous.effective_to = previous_end
+        db.add(AuditLog(
+            user_id=current_user.id,
+            organization_id=employee.organization_id,
+            action="close",
+            entity_type="employee_pay_component",
+            entity_id=str(previous.id),
+            details=f"إنهاء إسناد {component.code} آلياً ضمن استبدال ذري اعتباراً من {payload.effective_from.isoformat()}",
+        ))
+
+    assignment = EmployeePayComponent(employee_id=employee_id, **payload.model_dump())
+    db.add(assignment)
+    db.flush()
+    db.add(AuditLog(
+        user_id=current_user.id,
+        organization_id=employee.organization_id,
+        action="replace" if overlapping else "assign",
+        entity_type="employee_pay_component",
+        entity_id=str(assignment.id),
+        details=f"إسناد {component.code} للموظف {employee.employee_code} اعتباراً من {payload.effective_from.isoformat()}",
+    ))
+    db.commit()
+    db.refresh(assignment)
+    return assignment
+
+
 @router.patch(
     "/employees/{employee_id}/components/{assignment_id}/close",
     response_model=EmployeePayComponentRead,
