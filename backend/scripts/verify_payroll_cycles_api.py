@@ -73,6 +73,7 @@ with SessionLocal() as db:
         effective_to=date(2026, 12, 31), status="validated", currency="DZD",
         calculation_config={
             **CONFIG,
+            "proration_method": "calendar_days",
             "overtime_payment_component_code": "OVERTIME",
             "overtime_payment_component_name": "تعويض ساعات إضافية",
             "overtime_basis_component_code": "BASE",
