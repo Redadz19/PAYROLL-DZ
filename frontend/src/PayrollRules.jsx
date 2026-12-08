@@ -23,6 +23,7 @@ export default function PayrollRules({ token, profile, apiRequest }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [editingId, setEditingId] = useState(null);
+  const [extraLegalSources, setExtraLegalSources] = useState([]);
   const canWrite = profile.is_superuser || profile.permissions?.includes("hr:write");
 
   function set(key, value) { setForm(old => ({...old, [key]: value})); }
@@ -41,14 +42,17 @@ export default function PayrollRules({ token, profile, apiRequest }) {
 
   useEffect(() => { load(); }, [token]);
 
-  function resetForm() {
+  function resetForm(organizationId = profile.organization_id ? String(profile.organization_id) : "") {
     setEditingId(null);
-    setForm({...blank, organization_id: profile.organization_id ? String(profile.organization_id) : (organizations[0] ? String(organizations[0].id) : "")});
+    setExtraLegalSources([]);
+    setForm({...blank, organization_id: organizationId});
   }
 
   function editDraft(rule) {
     const config = rule.calculation_config || {};
-    const source = (rule.legal_sources || [])[0] || {};
+    const sources = rule.legal_sources || [];
+    const source = sources[0] || {};
+    setExtraLegalSources(sources.slice(1));
     setEditingId(rule.id);
     setForm({
       ...blank,
@@ -115,13 +119,13 @@ export default function PayrollRules({ token, profile, apiRequest }) {
           legal_reference: form.legal_reference.trim(), publication_date: form.publication_date || null,
           effective_date: form.source_effective_date, url: form.source_url.trim() || null,
           notes: form.source_notes.trim() || null
-        }]
+        }, ...extraLegalSources]
       };
       const saved = editingId
         ? await apiRequest(`/payroll/rules/${editingId}`, token, {method:"PATCH", body:JSON.stringify(payload)})
         : await apiRequest("/payroll/rules", token, {method:"POST", body:JSON.stringify(payload)});
       setNotice(editingId ? `تم تحديث المسودة رقم ${saved.id}.` : `تم إنشاء المسودة رقم ${saved.id}. راجع القيم والمراجع قبل اعتمادها.`);
-      resetForm();
+      resetForm(saved.organization_id ? String(saved.organization_id) : "");
       await load();
     } catch (e) { setError(e.message || "تحقق من القيم المدخلة، ومن صيغة شرائح IRG."); }
     finally { setBusy(false); }
