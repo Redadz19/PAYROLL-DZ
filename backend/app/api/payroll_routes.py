@@ -79,10 +79,12 @@ def _validate_cycle_config(config: dict) -> None:
         raise ValueError("إعدادات الساعات الإضافية تتطلب overtime_payment_component_code")
 
 
-def _calculate_overtime_payment(config, attendance, prorated_by_code, components_by_code, organization_id, db, absence_code=None):
+def _calculate_overtime_payment(
+    config, attendance, prorated_by_code, components_by_code,
+    organization_id, db, absence_code=None, pay_assignments=(),
+):
     approved_records = [record for record in attendance if record.overtime_approved and record.overtime_hours > 0]
-    total_hours = sum((record.overtime_hours for record in approved_records), Decimal("0"))
-    if total_hours <= 0:
+    if not approved_records:
         return None, None
     payment_code = config.get("overtime_payment_component_code")
     if not payment_code:
@@ -92,22 +94,45 @@ def _calculate_overtime_payment(config, attendance, prorated_by_code, components
     if payment_component is None or not payment_component.is_active or payment_component.kind != "earning":
         raise ValueError("عنصر دفع الساعات الإضافية غير موجود أو غير نشط أو ليس من نوع استحقاق")
     basis_component = components_by_code.get(basis_code)
-    if basis_code not in prorated_by_code or basis_component is None or basis_component.kind != "earning":
+    basis_assignments = [assignment for assignment, component in pay_assignments if component.code == basis_code and component.kind == "earning"]
+    if basis_component is None or not basis_assignments:
         raise ValueError("عنصر أساس حساب الساعة الإضافية غير مسند للموظف كاستحقاق")
     if payment_code in prorated_by_code or payment_code == absence_code:
         raise ValueError("رمز عنصر دفع الساعات الإضافية يتعارض مع عنصر أجر آخر")
     divisor = Decimal(str(config["overtime_hourly_divisor"]))
     multiplier = Decimal(str(config["overtime_multiplier"]))
-    basis_amount = prorated_by_code[basis_code]
-    amount = (total_hours * (basis_amount / divisor) * multiplier).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     label = config["overtime_payment_component_name"]
+    record_details = []
+    amount = Decimal("0.00")
+    for record in approved_records:
+        active_assignments = [assignment for assignment in basis_assignments
+                              if assignment.effective_from <= record.work_date
+                              and (assignment.effective_to is None or assignment.effective_to >= record.work_date)]
+        if len(active_assignments) != 1:
+            raise ValueError(
+                f"تعذر تحديد عنصر أساس واحد وساري لحساب الساعات الإضافية بتاريخ {record.work_date.isoformat()}"
+            )
+        monthly_basis = Decimal(str(active_assignments[0].amount))
+        record_amount = (record.overtime_hours * (monthly_basis / divisor) * multiplier).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        amount += record_amount
+        record_details.append({
+            "record_id": record.id, "work_date": record.work_date.isoformat(),
+            "hours": str(record.overtime_hours), "basis_amount": str(monthly_basis),
+            "amount": str(record_amount),
+        })
+    amount = amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    total_hours = sum((record.overtime_hours for record in approved_records), Decimal("0"))
+    distinct_bases = {entry["basis_amount"] for entry in record_details}
     item = PayItem(code=payment_component.code, label=label, amount=amount, kind="earning", taxable_for_irg=payment_component.taxable_for_irg, subject_to_social_security=payment_component.subject_to_social_security)
     details = {
         "record_ids": [record.id for record in approved_records], "hours": str(total_hours),
         "payment_component_code": payment_component.code, "payment_component_name": label,
-        "basis_component_code": basis_code, "basis_amount": str(basis_amount),
+        "basis_component_code": basis_code,
+        "basis_amount": next(iter(distinct_bases)) if len(distinct_bases) == 1 else None,
         "hourly_divisor": str(divisor), "multiplier": str(multiplier), "amount": str(amount),
-        "records": [{"record_id": record.id, "work_date": record.work_date.isoformat(), "hours": str(record.overtime_hours)} for record in approved_records],
+        "records": record_details,
     }
     return item, details
 
@@ -898,7 +923,7 @@ def preview_employee_payroll(
             AttendanceRecord.work_date >= period_start,
             AttendanceRecord.work_date <= period_end,
         ).order_by(AttendanceRecord.work_date)).all()
-        overtime_item, overtime_details = _calculate_overtime_payment(config, attendance, prorated_by_code, components_by_code, employee.organization_id, db, config.get("absence_deduction_component_code"))
+        overtime_item, overtime_details = _calculate_overtime_payment(config, attendance, prorated_by_code, components_by_code, employee.organization_id, db, config.get("absence_deduction_component_code"), assignments)
         if overtime_item is not None:
             pay_items.append(overtime_item)
             preview_items.append({"component_code": overtime_item.code, "component_name": overtime_item.label, "kind": overtime_item.kind, "amount": overtime_item.amount, "taxable_for_irg": overtime_item.taxable_for_irg, "subject_to_social_security": overtime_item.subject_to_social_security})
