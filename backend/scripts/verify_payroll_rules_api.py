@@ -1,4 +1,5 @@
 """API checks for versioned payroll rule-set drafts and validation."""
+from datetime import date
 from pathlib import Path
 import sys
 
@@ -8,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from app.core.security import hash_password
 from app.db import models  # noqa: F401
-from app.db.models import Organization, Permission, Role, RolePermission, User, UserRole
+from app.db.models import Organization, Permission, Role, RolePermission, User, UserRole, PayrollPeriod, PayrollRun
 from app.db.session import Base, SessionLocal, engine
 from app.main import app
 
@@ -194,5 +195,53 @@ with TestClient(app) as client:
         headers=admin_headers,
     )
     assert overlap_validate.status_code == 409, overlap_validate.text
+
+
+    # A ruleset used by a payroll run is immutable and cannot be deleted.
+    with SessionLocal() as db:
+        period = PayrollPeriod(
+            organization_id=organization.id,
+            year=2026,
+            month=1,
+            period_start=date(2026, 1, 1),
+            period_end=date(2026, 1, 31),
+        )
+        db.add(period)
+        db.flush()
+        db.add(PayrollRun(
+            period_id=period.id,
+            rule_set_id=rule_id,
+            sequence=1,
+            status="draft",
+            rule_snapshot={"code": "TEST-ONLY-2026", "version": "1.0"},
+            totals_snapshot={},
+        ))
+        db.commit()
+
+    assert client.delete(
+        f"/api/v1/payroll/rules/{rule_id}", headers=admin_headers
+    ).status_code == 409
+
+    # Read-only users cannot delete even an unused draft.
+    assert client.delete(
+        f"/api/v1/payroll/rules/{invalid_flag_id}", headers=reader_headers
+    ).status_code == 403
+
+    deleted_draft = client.delete(
+        f"/api/v1/payroll/rules/{invalid_flag_id}", headers=admin_headers
+    )
+    assert deleted_draft.status_code == 204, deleted_draft.text
+    assert client.get(
+        f"/api/v1/payroll/rules/{invalid_flag_id}", headers=admin_headers
+    ).status_code == 404
+
+    # An approved but genuinely unused ruleset can be removed, with audit logging.
+    deleted_validated = client.delete(
+        f"/api/v1/payroll/rules/{both_off_id}", headers=admin_headers
+    )
+    assert deleted_validated.status_code == 204, deleted_validated.text
+    assert client.get(
+        f"/api/v1/payroll/rules/{both_off_id}", headers=admin_headers
+    ).status_code == 404
 
 print("Payroll rule-set API draft, source, permission and effective-date checks passed.")
