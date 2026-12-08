@@ -90,6 +90,20 @@ with TestClient(app) as client:
     rule_id = created.json()["id"]
     assert created.json()["status"] == "draft"
 
+    edited_payload = {
+        **payload,
+        "name_ar": "قواعد اختبارية بعد التعديل",
+        "calculation_config": {**config, "employee_social_rate": "8"},
+    }
+    edited = client.patch(
+        f"/api/v1/payroll/rules/{rule_id}",
+        json=edited_payload,
+        headers=admin_headers,
+    )
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["name_ar"] == "قواعد اختبارية بعد التعديل"
+    assert edited.json()["calculation_config"]["employee_social_rate"] == "8"
+
     assert client.get("/api/v1/payroll/rules", headers=admin_headers).json() == []
     assert len(client.get(
         "/api/v1/payroll/rules?include_drafts=true", headers=admin_headers
@@ -110,6 +124,11 @@ with TestClient(app) as client:
     )
     assert validated.status_code == 200, validated.text
     assert validated.json()["status"] == "validated"
+    assert client.patch(
+        f"/api/v1/payroll/rules/{rule_id}",
+        json=edited_payload,
+        headers=admin_headers,
+    ).status_code == 409
     assert len(client.get("/api/v1/payroll/rules", headers=reader_headers).json()) == 1
 
     # Clone a validated ruleset into a new draft with independent statutory switches.
