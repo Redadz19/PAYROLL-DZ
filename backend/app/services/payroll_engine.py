@@ -199,7 +199,12 @@ def calculate_payroll(data: PayrollInput, rules: PayrollRuleSet) -> PayrollResul
 
     other_deductions = money(sum((money(item.amount) for item in employee_deductions), ZERO))
     extra_employer_charges = money(sum((money(item.amount) for item in employer_charges), ZERO))
-    net_payable = money(gross - employee_social - income_tax - other_deductions)
+    total_employee_deductions = money(employee_social + income_tax + other_deductions)
+    if total_employee_deductions > gross:
+        raise ValueError(
+            "إجمالي اقتطاعات الموظف يتجاوز الأجر الخام؛ راجع عناصر الاقتطاع وقيمها قبل اعتماد الحساب"
+        )
+    net_payable = money(gross - total_employee_deductions)
     employer_cost = money(gross + employer_social + extra_employer_charges)
 
     return PayrollResult(

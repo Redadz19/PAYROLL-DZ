@@ -122,6 +122,10 @@ class EmployeePayComponentCreate(BaseModel):
         return self
 
 
+class EmployeePayComponentClose(BaseModel):
+    effective_to: date
+
+
 class EmployeePayComponentRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -145,6 +149,19 @@ class PayrollPreviewLine(BaseModel):
     subject_to_social_security: bool
 
 
+class PayrollAttendanceSummary(BaseModel):
+    records_count: int
+    worked_hours: Decimal
+    approved_overtime_hours: Decimal
+    pending_overtime_hours: Decimal
+    late_minutes: int
+    early_leave_minutes: int
+    paid_absence_days: Decimal
+    unpaid_absence_days: Decimal
+    approved_paid_leaves_count: int
+    approved_unpaid_leaves_count: int
+
+
 class PayrollPreviewRead(BaseModel):
     employee_id: int
     employee_code: str
@@ -156,6 +173,7 @@ class PayrollPreviewRead(BaseModel):
     rules_version: str
     currency: str
     items: list[PayrollPreviewLine]
+    attendance_summary: PayrollAttendanceSummary
     gross_earnings: Decimal
     taxable_earnings: Decimal
     social_security_base: Decimal

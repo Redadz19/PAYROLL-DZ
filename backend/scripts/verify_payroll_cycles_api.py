@@ -73,11 +73,16 @@ with SessionLocal() as db:
         effective_to=date(2026, 12, 31), status="validated", currency="DZD",
         calculation_config={
             **CONFIG,
+            "proration_method": "calendar_days",
             "overtime_payment_component_code": "OVERTIME",
             "overtime_payment_component_name": "تعويض ساعات إضافية",
             "overtime_basis_component_code": "BASE",
             "overtime_hourly_divisor": "160",
             "overtime_multiplier": "1.25",
+            "absence_deduction_component_code": "ABSENCE",
+            "absence_deduction_component_name": "اقتطاع الغياب غير المدفوع",
+            "absence_deduction_basis_component_code": "BASE",
+            "absence_deduction_divisor": "calendar_days",
         },
         legal_sources=[{"title": "TEST ONLY", "issuing_authority": "TEST",
                         "legal_reference": "TEST", "effective_date": "2026-01-01"}],
@@ -136,6 +141,11 @@ with TestClient(app) as client:
     before_approval = client.get(f"/api/v1/payroll/employees/{employee_id}/preview", params=preview_params, headers=admin_headers)
     assert before_approval.status_code == 200, before_approval.text
     assert not any(item["component_code"] == "OVERTIME" for item in before_approval.json()["items"])
+    before_attendance = before_approval.json()["attendance_summary"]
+    assert before_attendance["records_count"] == 1
+    assert str(before_attendance["worked_hours"]) == "8.00"
+    assert str(before_attendance["approved_overtime_hours"]) == "0"
+    assert str(before_attendance["pending_overtime_hours"]) == "2.00"
     assert client.post(f"/api/v1/attendance/records/{overtime_record_id}/approve-overtime", headers=reader_headers).status_code == 403
     approved_record = client.post(f"/api/v1/attendance/records/{overtime_record_id}/approve-overtime", headers=admin_headers)
     assert approved_record.status_code == 200, approved_record.text
@@ -145,6 +155,9 @@ with TestClient(app) as client:
     assert after_approval.status_code == 200, after_approval.text
     overtime_line = next(item for item in after_approval.json()["items"] if item["component_code"] == "OVERTIME")
     assert str(overtime_line["amount"]) == "656.25", overtime_line
+    after_attendance = after_approval.json()["attendance_summary"]
+    assert str(after_attendance["approved_overtime_hours"]) == "2.00"
+    assert str(after_attendance["pending_overtime_hours"]) == "0"
     overtime_run = client.post(f"/api/v1/payroll/periods/{overtime_period_id}/runs", json={"rule_set_id": overtime_rule_id}, headers=admin_headers)
     assert overtime_run.status_code == 201, overtime_run.text
     overtime_run_id = overtime_run.json()["id"]
@@ -277,12 +290,24 @@ with TestClient(app) as client:
             first_name_ar="موظف", last_name_ar="منتصف الشهر",
             hire_date=date(2026, 9, 16), employment_status="active",
         )
-        db.add(employee_three)
+        terminated_employee = Employee(
+            organization_id=org_id, employee_code="CYCLE-006",
+            first_name_ar="موظف", last_name_ar="منتهية خدمته",
+            hire_date=date(2025, 1, 1), employment_status="terminated",
+            employment_end_date=date(2026, 9, 15),
+        )
+        db.add_all([employee_three, terminated_employee])
         db.flush()
-        db.add(EmployeePayComponent(
-            employee_id=employee_three.id, pay_component_id=base_component.id,
-            amount="30000.00", effective_from=date(2026, 9, 1), effective_to=None,
-        ))
+        db.add_all([
+            EmployeePayComponent(
+                employee_id=employee_three.id, pay_component_id=base_component.id,
+                amount="30000.00", effective_from=date(2026, 9, 1), effective_to=None,
+            ),
+            EmployeePayComponent(
+                employee_id=terminated_employee.id, pay_component_id=base_component.id,
+                amount="30000.00", effective_from=date(2026, 1, 1), effective_to=None,
+            ),
+        ])
         proration_rules = PayrollRuleSetRecord(
             organization_id=org_id, code="CYCLE-PRORATION-TEST", version="1.0",
             name_ar="قواعد تناسب وغياب اختبارية", effective_from=date(2026, 1, 1),
@@ -301,7 +326,9 @@ with TestClient(app) as client:
         )
         db.add(proration_rules)
         db.flush()
-        employee_two_id, employee_three_id, proration_rule_id = employee_two.id, employee_three.id, proration_rules.id
+        employee_two_id, employee_three_id, terminated_employee_id, proration_rule_id = (
+            employee_two.id, employee_three.id, terminated_employee.id, proration_rules.id
+        )
         db.commit()
 
     attendance = client.post(
@@ -399,6 +426,9 @@ with TestClient(app) as client:
     assert leave_preview.status_code == 200, leave_preview.text
     assert str(leave_preview.json()["other_employee_deductions"]) == "1000.00"
     assert any(item["component_code"] == "ABSENCE" for item in leave_preview.json()["items"])
+    leave_attendance = leave_preview.json()["attendance_summary"]
+    assert Decimal(str(leave_attendance["unpaid_absence_days"])) == Decimal("1")
+    assert leave_attendance["approved_unpaid_leaves_count"] == 1
 
     preview = client.get(
         f"/api/v1/payroll/employees/{employee_three_id}/preview",
@@ -411,7 +441,20 @@ with TestClient(app) as client:
     )
     assert preview.status_code == 200, preview.text
     assert str(preview.json()["gross_earnings"]) == "15000.00"
-    assert str(preview.json()["other_employee_deductions"]) == "500.00"
+    # One unpaid absence day within a 15-day employment window deducts 1/15 of the prorated base.
+    assert str(preview.json()["other_employee_deductions"]) == "1000.00"
+
+    terminated_preview = client.get(
+        f"/api/v1/payroll/employees/{terminated_employee_id}/preview",
+        params={
+            "rule_set_id": proration_rule_id,
+            "period_start": "2026-09-01",
+            "period_end": "2026-09-30",
+        },
+        headers=admin_headers,
+    )
+    assert terminated_preview.status_code == 200, terminated_preview.text
+    assert str(terminated_preview.json()["gross_earnings"]) == "15000.00"
 
     september_run = client.post(
         f"/api/v1/payroll/periods/{september.json()['id']}/runs",
@@ -423,7 +466,7 @@ with TestClient(app) as client:
         f"/api/v1/payroll/runs/{september_run_id}/calculate", headers=admin_headers
     )
     assert september_calculation.status_code == 200, september_calculation.text
-    assert september_calculation.json()["totals_snapshot"]["gross_earnings"] == "87000.00"
+    assert september_calculation.json()["totals_snapshot"]["gross_earnings"] == "102000.00"
     september_slips = client.get(
         f"/api/v1/payroll/runs/{september_run_id}/payslips", headers=admin_headers
     ).json()
@@ -436,9 +479,34 @@ with TestClient(app) as client:
     )
     slip_three = next(item for item in september_slips if item["employee_id"] == employee_three_id)
     assert slip_three["totals_snapshot"]["gross_earnings"] == "15000.00"
-    assert slip_three["totals_snapshot"]["other_employee_deductions"] == "500.00"
+    assert slip_three["totals_snapshot"]["other_employee_deductions"] == "1000.00"
     assert slip_three["attendance_snapshot"][0]["absence_days"] == "1.0"
     assert any(line["component_code_snapshot"] == "ABSENCE" for line in slip_three["lines"])
+    terminated_slip = next(item for item in september_slips if item["employee_id"] == terminated_employee_id)
+    assert terminated_slip["totals_snapshot"]["gross_earnings"] == "15000.00"
+    assert terminated_slip["totals_snapshot"]["net_payable"] == "13285.00"
+
+    # Overtime after a mid-month hire uses the full monthly base effective on the overtime date,
+    # not the already-prorated half-month salary.
+    midmonth_overtime = client.post(
+        "/api/v1/attendance/records", headers=admin_headers,
+        json={"employee_id": employee_three_id, "work_date": "2026-09-24",
+              "status": "present", "worked_hours": "8", "overtime_hours": "2", "absence_days": "0"},
+    )
+    assert midmonth_overtime.status_code == 201, midmonth_overtime.text
+    overtime_approval = client.post(
+        f"/api/v1/attendance/records/{midmonth_overtime.json()['id']}/approve-overtime",
+        headers=admin_headers,
+    )
+    assert overtime_approval.status_code == 200, overtime_approval.text
+    midmonth_overtime_preview = client.get(
+        f"/api/v1/payroll/employees/{employee_three_id}/preview",
+        params={"rule_set_id": overtime_rule_id, "period_start": "2026-09-01", "period_end": "2026-09-30"},
+        headers=admin_headers,
+    )
+    assert midmonth_overtime_preview.status_code == 200, midmonth_overtime_preview.text
+    overtime_line = next(item for item in midmonth_overtime_preview.json()["items"] if item["component_code"] == "OVERTIME")
+    assert str(overtime_line["amount"]) == "468.75", overtime_line
 
     # Declaration worksheets are available only from an approved payroll run.
     assert client.get(

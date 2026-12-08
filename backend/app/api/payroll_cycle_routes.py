@@ -13,7 +13,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.api.auth_dependencies import require_permissions
-from app.api.payroll_routes import _build_engine_rules, _calculate_overtime_payment, _validate_cycle_config
+from app.api.payroll_routes import _absence_deduction_divisor, _build_engine_rules, _calculate_overtime_payment, _validate_cycle_config
 from app.db.models import (
     AttendanceRecord, AuditLog, Employee, EmployeePayComponent, LeaveRequest, Organization, PayComponent, WorkCalendarException,
     PayrollPeriod, PayrollRuleSetRecord, PayrollRun, Payslip, PayslipLine,
@@ -255,7 +255,11 @@ def calculate_payroll_run(
         employees = db.scalars(
             select(Employee).where(
                 Employee.organization_id == period.organization_id,
-                Employee.employment_status == "active",
+                ((Employee.employment_status == "active") | (
+                    Employee.employment_status.in_({"terminated", "retired"})
+                    & Employee.employment_end_date.is_not(None)
+                    & (Employee.employment_end_date >= period.period_start)
+                )),
                 (Employee.hire_date.is_(None)) | (Employee.hire_date <= period.period_end),
             ).order_by(Employee.employee_code)
         ).all()
@@ -312,7 +316,11 @@ def calculate_payroll_run(
             components_by_code = {}
             for assignment, component in assigned:
                 overlap_start = max(assignment.effective_from, period.period_start, employee.hire_date or period.period_start)
-                overlap_end = min(assignment.effective_to or period.period_end, period.period_end)
+                overlap_end = min(
+                    assignment.effective_to or period.period_end,
+                    period.period_end,
+                    employee.employment_end_date or period.period_end,
+                )
                 factor = _proration_factor(
                     overlap_start, overlap_end, period.period_start, period.period_end,
                     proration_method, rest_weekdays, holiday_dates, working_overrides,
@@ -337,7 +345,7 @@ def calculate_payroll_run(
                 AttendanceRecord.work_date >= period.period_start,
                 AttendanceRecord.work_date <= period.period_end,
             ).order_by(AttendanceRecord.work_date)).all()
-            overtime_item, overtime_details = _calculate_overtime_payment(config, attendance, prorated_by_code, components_by_code, employee.organization_id, db, absence_code)
+            overtime_item, overtime_details = _calculate_overtime_payment(config, attendance, prorated_by_code, components_by_code, employee.organization_id, db, absence_code, assigned)
             if overtime_item is not None:
                 pay_items.append(overtime_item)
                 line_rows.append((overtime_item.code, overtime_item.label, overtime_item.kind, overtime_item.amount, overtime_item.taxable_for_irg, overtime_item.subject_to_social_security))
@@ -379,14 +387,12 @@ def calculate_payroll_run(
                     raise ValueError(
                         f"لا يوجد عنصر أساس صالح لاقتطاع الغياب للموظف {employee.employee_code}"
                     )
-                if absence_divisor_method == "calendar_days":
-                    divisor = Decimal((period.period_end - period.period_start).days + 1)
-                elif absence_divisor_method == "fixed_30":
-                    divisor = Decimal("30")
-                elif absence_divisor_method == "scheduled_workdays":
-                    divisor = Decimal(_scheduled_days(period.period_start, period.period_end, rest_weekdays, holiday_dates, working_overrides))
-                else:
-                    raise ValueError("absence_deduction_divisor غير صالح")
+                divisor = _absence_deduction_divisor(
+                    period.period_start, period.period_end,
+                    employee.hire_date or period.period_start,
+                    employee.employment_end_date or period.period_end,
+                    absence_divisor_method, rest_weekdays, holiday_dates, working_overrides,
+                )
                 if divisor <= 0 or unpaid_absence_days > divisor:
                     raise ValueError(f"عدد أيام الغياب غير متوافق مع أساس الاقتطاع للموظف {employee.employee_code}")
                 deduction_amount = (

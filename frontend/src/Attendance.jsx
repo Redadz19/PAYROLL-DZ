@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Clock3, Plus, RefreshCw, Save, LoaderCircle, Search } from "lucide-react";
+import { Clock3, Plus, RefreshCw, Save, LoaderCircle, Search, FileDown, Upload } from "lucide-react";
 
 const statuses = [
   ["present","حاضر"],["absent","غائب"],["partial_absence","غياب نصف يوم"],
@@ -7,8 +7,10 @@ const statuses = [
   ["rest_day","يوم راحة"],["holiday","عطلة رسمية"]
 ];
 const today = new Date();
-const monthStart = new Date(today.getFullYear(), today.getMonth(), 1).toISOString().slice(0,10);
-const monthEnd = new Date(today.getFullYear(), today.getMonth()+1, 0).toISOString().slice(0,10);
+const localDateValue = date => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-${String(date.getDate()).padStart(2,"0")}`;
+const todayValue = localDateValue(today);
+const monthStart = localDateValue(new Date(today.getFullYear(), today.getMonth(), 1));
+const monthEnd = localDateValue(new Date(today.getFullYear(), today.getMonth()+1, 0));
 
 export default function Attendance({ token, profile, apiRequest }) {
   const [organizations,setOrganizations]=useState([]);
@@ -18,15 +20,19 @@ export default function Attendance({ token, profile, apiRequest }) {
   const [leaveRequests,setLeaveRequests]=useState([]);
   const [workSchedules,setWorkSchedules]=useState([]);
   const [editingScheduleId,setEditingScheduleId]=useState(null);
-  const [scheduleForm,setScheduleForm]=useState({employee_id:"",weekday:"0",start_time:"08:00",end_time:"16:00",break_minutes:"60",grace_period_minutes:"10",effective_from:today.toISOString().slice(0,10),effective_to:""});
-  const [leaveForm,setLeaveForm]=useState({employee_id:"",leave_type:"annual",start_date:today.toISOString().slice(0,10),end_date:today.toISOString().slice(0,10),requested_days:"1",is_paid:true,reason:""});
+  const [scheduleForm,setScheduleForm]=useState({employee_id:"",weekday:"0",start_time:"08:00",end_time:"16:00",break_minutes:"60",grace_period_minutes:"10",effective_from:todayValue,effective_to:""});
+  const [leaveForm,setLeaveForm]=useState({employee_id:"",leave_type:"annual",start_date:todayValue,end_date:todayValue,requested_days:"1",is_paid:true,reason:""});
   const [dateFrom,setDateFrom]=useState(monthStart);
   const [dateTo,setDateTo]=useState(monthEnd);
-  const [form,setForm]=useState({employee_id:"",work_date:today.toISOString().slice(0,10),status:"present",worked_hours:"8",overtime_hours:"0",absence_days:"0",is_paid_absence:true,notes:""});
+  const [form,setForm]=useState({employee_id:"",work_date:todayValue,status:"present",worked_hours:"8",overtime_hours:"0",absence_days:"0",is_paid_absence:true,notes:""});
   const [busy,setBusy]=useState(false);
   const [loading,setLoading]=useState(true);
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
+  const [importFile,setImportFile]=useState(null);
+  const [importPreview,setImportPreview]=useState(null);
+  const [templateMonth,setTemplateMonth]=useState(`${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,"0")}`);
+  const [templateEmployeeId,setTemplateEmployeeId]=useState("");
   const canWrite=profile.is_superuser||profile.permissions?.includes("hr:write");
 
   async function loadSchedules(org=organizationId) {
@@ -118,6 +124,50 @@ export default function Attendance({ token, profile, apiRequest }) {
     finally{setBusy(false);}
   }
 
+
+  async function previewImport(event){
+    event.preventDefault();
+    if(!importFile||!organizationId)return;
+    setBusy(true);setError("");setNotice("");setImportPreview(null);
+    try{
+      const body=new FormData();body.append("file",importFile);
+      const result=await apiRequest(`/attendance/import/preview?organization_id=${organizationId}`,token,{method:"POST",body});
+      setImportPreview(result);
+      setNotice(`تمت معاينة الملف: ${result.valid_count} سجل صالح و${result.invalid_count} سجل يحتاج إلى تصحيح.`);
+    }catch(e){setError(e.message);}
+    finally{setBusy(false);}
+  }
+
+  async function commitImport(){
+    if(!importPreview?.valid_rows?.length)return;
+    setBusy(true);setError("");setNotice("");
+    try{
+      const result=await apiRequest("/attendance/import/commit",token,{method:"POST",body:JSON.stringify({
+        organization_id:Number(organizationId),rows:importPreview.valid_rows
+      })});
+      setNotice(`تم استيراد ${result.created_count} سجل حضور. الساعات الإضافية تنتظر الاعتماد.`);
+      setImportPreview(null);setImportFile(null);
+      await loadRows();
+    }catch(e){setError(e.message);}
+    finally{setBusy(false);}
+  }
+
+
+  async function downloadTemplate(){
+    if(!organizationId||!templateMonth)return;
+    setBusy(true);setError("");setNotice("");
+    try{
+      const [year,month]=templateMonth.split("-").map(Number);
+      const employeeQuery=templateEmployeeId?`&employee_id=${templateEmployeeId}`:"";
+      const blob=await apiRequest(`/attendance/import/template?organization_id=${organizationId}&year=${year}&month=${month}${employeeQuery}`,token,{responseType:"blob"});
+      const url=URL.createObjectURL(blob);
+      const link=document.createElement("a");
+      link.href=url;link.download=`attendance-template-${templateMonth}.xlsx`;
+      document.body.appendChild(link);link.click();link.remove();URL.revokeObjectURL(url);
+      setNotice("تم تنزيل نموذج الحضور والغياب. بعد تعبئته يمكنك رفعه من هذه الصفحة.");
+    }catch(e){setError(e.message);}
+    finally{setBusy(false);}
+  }
 
   function localDateTime(){
     const now=new Date();
@@ -250,6 +300,26 @@ export default function Attendance({ token, profile, apiRequest }) {
         <label className="attendance-notes">ملاحظات<input value={form.notes} onChange={e=>change("notes",e.target.value)} maxLength="500" placeholder="ملاحظات اختيارية"/></label>
         <div className="attendance-actions"><button className="primary-action" disabled={busy||!form.employee_id}><Save size={16}/> حفظ السجل</button></div>
       </form>}
+    </div>
+    <div className="payroll-panel">
+      <div className="payroll-panel-head"><div><FileDown/><span><b>النموذج الشهري للحضور والغياب</b><small>تنزيل ملف Excel مهيأ بأسماء الموظفين وأيام العمل، ثم تعبئته يدوياً وإعادة رفعه</small></span></div></div>
+      <div className="attendance-form">
+        <label>الشهر المطلوب<input type="month" required value={templateMonth} onChange={e=>setTemplateMonth(e.target.value)}/></label>
+        <label>الموظف<select value={templateEmployeeId} onChange={e=>setTemplateEmployeeId(e.target.value)}><option value="">جميع الموظفين النشطين</option>{employees.map(e=><option key={e.id} value={e.id}>{e.employee_code} · {e.first_name_ar} {e.last_name_ar}</option>)}</select></label>
+        <div className="attendance-actions"><button type="button" className="primary-action" disabled={busy||!organizationId||!templateMonth} onClick={downloadTemplate}><FileDown size={16}/> تنزيل نموذج Excel</button></div>
+      </div>
+      {canWrite&&<form className="attendance-form" onSubmit={previewImport}>
+        <label className="attendance-notes">رفع الملف بعد تعبئته<input type="file" accept=".xlsx,.xlsm,.csv" onChange={e=>{setImportFile(e.target.files?.[0]||null);setImportPreview(null);}}/></label>
+        <div className="attendance-actions"><button className="secondary-action" disabled={busy||!importFile}><Upload size={16}/> معاينة الملف</button></div>
+      </form>}
+      {importPreview&&<div className="payroll-table-wrap">
+        <p>نتيجة المعاينة: <b>{importPreview.valid_count}</b> سجل صالح، <b>{importPreview.invalid_count}</b> سجل يحتاج إلى تصحيح.</p>
+        <table className="payroll-table"><thead><tr><th>السطر</th><th>رمز الموظف</th><th>التاريخ</th><th>الحالة</th><th>النتيجة</th></tr></thead><tbody>
+          {importPreview.rows.slice(0,100).map(row=><tr key={row.row_number}><td>{row.row_number}</td><td>{row.employee_code||"—"}</td><td>{row.work_date||"—"}</td><td>{statuses.find(s=>s[0]===row.status)?.[1]||row.status}</td><td>{row.valid?<span className="state-open">صالح</span>:<span className="state-closed">{row.error}</span>}</td></tr>)}
+        </tbody></table>
+        {importPreview.rows.length>100&&<p>يُعرض أول 100 سطر فقط في المعاينة.</p>}
+        <div className="attendance-actions"><button type="button" className="primary-action" disabled={busy||!importPreview.valid_rows.length} onClick={commitImport}>تأكيد استيراد {importPreview.valid_count} سجل</button><button type="button" className="secondary-action" disabled={busy} onClick={()=>setImportPreview(null)}>إلغاء المعاينة</button></div>
+      </div>}
     </div>
     <div className="payroll-panel">
       <div className="payroll-panel-head"><div><Clock3/><span><b>جداول الدوام الأسبوعية</b><small>جدول افتراضي للمؤسسة أو جدول خاص بموظف، مع تاريخ بداية السريان</small></span></div></div>

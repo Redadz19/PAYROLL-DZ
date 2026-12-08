@@ -64,8 +64,15 @@ def create_department(payload: DepartmentCreate, db: Session = Depends(get_db)):
 
 
 @router.get("/departments", response_model=list[DepartmentRead])
-def list_departments(organization_id: int, skip: int = 0, limit: int = 200, db: Session = Depends(get_db)):
+def list_departments(
+    organization_id: int,
+    skip: int = 0,
+    limit: int = 200,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("hr:read")),
+):
     _organization_or_404(db, organization_id)
+    _ensure_tenant_access(current_user, organization_id)
     return db.scalars(
         select(Department).where(Department.organization_id == organization_id)
         .order_by(Department.code).offset(skip).limit(min(max(limit, 1), 500))
@@ -87,8 +94,15 @@ def create_position(payload: PositionCreate, db: Session = Depends(get_db)):
 
 
 @router.get("/positions", response_model=list[PositionRead])
-def list_positions(organization_id: int, skip: int = 0, limit: int = 200, db: Session = Depends(get_db)):
+def list_positions(
+    organization_id: int,
+    skip: int = 0,
+    limit: int = 200,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("hr:read")),
+):
     _organization_or_404(db, organization_id)
+    _ensure_tenant_access(current_user, organization_id)
     return db.scalars(
         select(Position).where(Position.organization_id == organization_id)
         .order_by(Position.code).offset(skip).limit(min(max(limit, 1), 500))
@@ -98,6 +112,10 @@ def list_positions(organization_id: int, skip: int = 0, limit: int = 200, db: Se
 @router.post("/employees", response_model=EmployeeRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_permissions("hr:write"))])
 def create_employee(payload: EmployeeCreate, db: Session = Depends(get_db)):
     _organization_or_404(db, payload.organization_id)
+    if payload.employment_status in {"terminated", "retired"} and payload.employment_end_date is None:
+        raise HTTPException(status_code=422, detail="يجب تحديد تاريخ نهاية الخدمة للموظف المنتهية خدمته أو المتقاعد")
+    if payload.employment_end_date and payload.hire_date and payload.employment_end_date < payload.hire_date:
+        raise HTTPException(status_code=422, detail="تاريخ نهاية الخدمة يسبق تاريخ التوظيف")
     if payload.department_id is not None:
         department = db.get(Department, payload.department_id)
         if department is None or department.organization_id != payload.organization_id:
@@ -161,6 +179,13 @@ def update_employee(employee_id: int, payload: EmployeeUpdate, db: Session = Dep
         position = db.get(Position, changes["position_id"])
         if position is None or position.organization_id != employee.organization_id:
             raise HTTPException(status_code=400, detail="المنصب غير صالح أو تابع لمؤسسة أخرى")
+    next_status = changes.get("employment_status", employee.employment_status)
+    next_end_date = changes.get("employment_end_date", employee.employment_end_date)
+    next_hire_date = changes.get("hire_date", employee.hire_date)
+    if next_status in {"terminated", "retired"} and next_end_date is None:
+        raise HTTPException(status_code=422, detail="يجب تحديد تاريخ نهاية الخدمة للموظف المنتهية خدمته أو المتقاعد")
+    if next_end_date and next_hire_date and next_end_date < next_hire_date:
+        raise HTTPException(status_code=422, detail="تاريخ نهاية الخدمة يسبق تاريخ التوظيف")
     for field, value in changes.items():
         setattr(employee, field, value)
     try:

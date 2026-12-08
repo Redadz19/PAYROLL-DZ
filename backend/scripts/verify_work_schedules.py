@@ -206,4 +206,48 @@ with TestClient(app) as client:
     forbidden = client.get("/api/v1/work-schedules", headers=reader_headers, params={"organization_id": org_b_id})
     assert forbidden.status_code == 403, forbidden.text
 
-print("Weekly schedules, lateness, worked hours, overtime and tenant isolation passed.")
+    # CSV import preview rejects duplicate and unknown employee rows without saving anything.
+    csv_content = (
+        "employee_code,work_date,check_in_time,check_out_time,status\n"
+        "SCH-A-002,2026-12-08,08:00,16:00,present\n"
+        "SCH-A-002,2026-12-08,08:05,16:00,present\n"
+        "UNKNOWN,2026-12-08,08:00,16:00,present\n"
+    )
+    preview = client.post(
+        f"/api/v1/attendance/import/preview?organization_id={org_a_id}",
+        headers=admin_headers,
+        files={"file": ("attendance.csv", csv_content.encode("utf-8"), "text/csv")},
+    )
+    assert preview.status_code == 200, preview.text
+    preview_data = preview.json()
+    assert preview_data["total"] == 3 and preview_data["valid_count"] == 1, preview_data
+    assert preview_data["invalid_count"] == 2, preview_data
+    assert preview_data["rows"][1]["valid"] is False
+    assert preview_data["rows"][2]["valid"] is False
+    imported = client.post(
+        "/api/v1/attendance/import/commit", headers=admin_headers,
+        json={"organization_id": org_a_id, "rows": preview_data["valid_rows"]},
+    )
+    assert imported.status_code == 200, imported.text
+    assert imported.json()["created_count"] == 1
+    imported_record = client.get(
+        "/api/v1/attendance/records", headers=admin_headers,
+        params={"organization_id": org_a_id, "date_from": "2026-12-08", "date_to": "2026-12-08"},
+    )
+    assert imported_record.status_code == 200 and len(imported_record.json()) == 1
+    assert imported_record.json()[0]["worked_hours"] == "8.00"
+    assert imported_record.json()[0]["overtime_approved"] is False
+    duplicate_commit = client.post(
+        "/api/v1/attendance/import/commit", headers=admin_headers,
+        json={"organization_id": org_a_id, "rows": preview_data["valid_rows"]},
+    )
+    assert duplicate_commit.status_code == 409, duplicate_commit.text
+    denied_preview = client.post(
+        f"/api/v1/attendance/import/preview?organization_id={org_b_id}",
+        headers=reader_headers,
+        files={"file": ("attendance.csv", csv_content.encode("utf-8"), "text/csv")},
+    )
+    assert denied_preview.status_code == 403, denied_preview.text
+
+
+print("Weekly schedules, attendance punches, CSV import preview/commit, deduplication and tenant isolation passed.")

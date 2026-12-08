@@ -1,16 +1,16 @@
 from datetime import date as date_type, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.auth_dependencies import get_current_active_user, require_permissions
-from app.db.models import AttendanceRecord, AuditLog, Employee, EmployeePayComponent, LeaveRequest, Organization, PayComponent, PayrollRuleSetRecord, User, WorkCalendarException
+from app.db.models import AttendanceRecord, AuditLog, Employee, EmployeePayComponent, LeaveRequest, Organization, PayComponent, PayrollRuleSetRecord, PayrollRun, User, WorkCalendarException
 from app.db.session import get_db
 from app.schemas.payroll import (
-    EmployeePayComponentCreate, EmployeePayComponentRead, PayComponentCreate,
+    EmployeePayComponentCreate, EmployeePayComponentRead, EmployeePayComponentClose, PayComponentCreate,
     PayComponentRead, PayrollPreviewRead, PayrollRuleSetCreate, PayrollRuleSetRead, PayrollRuleSetModuleClone, PayrollRuleValidation,
 )
 from app.services.payroll_engine import PayrollInput, PayrollRuleSet, PayItem, TaxBracket, calculate_payroll
@@ -79,10 +79,12 @@ def _validate_cycle_config(config: dict) -> None:
         raise ValueError("إعدادات الساعات الإضافية تتطلب overtime_payment_component_code")
 
 
-def _calculate_overtime_payment(config, attendance, prorated_by_code, components_by_code, organization_id, db, absence_code=None):
+def _calculate_overtime_payment(
+    config, attendance, prorated_by_code, components_by_code,
+    organization_id, db, absence_code=None, pay_assignments=(),
+):
     approved_records = [record for record in attendance if record.overtime_approved and record.overtime_hours > 0]
-    total_hours = sum((record.overtime_hours for record in approved_records), Decimal("0"))
-    if total_hours <= 0:
+    if not approved_records:
         return None, None
     payment_code = config.get("overtime_payment_component_code")
     if not payment_code:
@@ -92,22 +94,45 @@ def _calculate_overtime_payment(config, attendance, prorated_by_code, components
     if payment_component is None or not payment_component.is_active or payment_component.kind != "earning":
         raise ValueError("عنصر دفع الساعات الإضافية غير موجود أو غير نشط أو ليس من نوع استحقاق")
     basis_component = components_by_code.get(basis_code)
-    if basis_code not in prorated_by_code or basis_component is None or basis_component.kind != "earning":
+    basis_assignments = [assignment for assignment, component in pay_assignments if component.code == basis_code and component.kind == "earning"]
+    if basis_component is None or not basis_assignments:
         raise ValueError("عنصر أساس حساب الساعة الإضافية غير مسند للموظف كاستحقاق")
     if payment_code in prorated_by_code or payment_code == absence_code:
         raise ValueError("رمز عنصر دفع الساعات الإضافية يتعارض مع عنصر أجر آخر")
     divisor = Decimal(str(config["overtime_hourly_divisor"]))
     multiplier = Decimal(str(config["overtime_multiplier"]))
-    basis_amount = prorated_by_code[basis_code]
-    amount = (total_hours * (basis_amount / divisor) * multiplier).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     label = config["overtime_payment_component_name"]
+    record_details = []
+    amount = Decimal("0.00")
+    for record in approved_records:
+        active_assignments = [assignment for assignment in basis_assignments
+                              if assignment.effective_from <= record.work_date
+                              and (assignment.effective_to is None or assignment.effective_to >= record.work_date)]
+        if len(active_assignments) != 1:
+            raise ValueError(
+                f"تعذر تحديد عنصر أساس واحد وساري لحساب الساعات الإضافية بتاريخ {record.work_date.isoformat()}"
+            )
+        monthly_basis = Decimal(str(active_assignments[0].amount))
+        record_amount = (record.overtime_hours * (monthly_basis / divisor) * multiplier).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        amount += record_amount
+        record_details.append({
+            "record_id": record.id, "work_date": record.work_date.isoformat(),
+            "hours": str(record.overtime_hours), "basis_amount": str(monthly_basis),
+            "amount": str(record_amount),
+        })
+    amount = amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    total_hours = sum((record.overtime_hours for record in approved_records), Decimal("0"))
+    distinct_bases = {entry["basis_amount"] for entry in record_details}
     item = PayItem(code=payment_component.code, label=label, amount=amount, kind="earning", taxable_for_irg=payment_component.taxable_for_irg, subject_to_social_security=payment_component.subject_to_social_security)
     details = {
         "record_ids": [record.id for record in approved_records], "hours": str(total_hours),
         "payment_component_code": payment_component.code, "payment_component_name": label,
-        "basis_component_code": basis_code, "basis_amount": str(basis_amount),
+        "basis_component_code": basis_code,
+        "basis_amount": next(iter(distinct_bases)) if len(distinct_bases) == 1 else None,
         "hourly_divisor": str(divisor), "multiplier": str(multiplier), "amount": str(amount),
-        "records": [{"record_id": record.id, "work_date": record.work_date.isoformat(), "hours": str(record.overtime_hours)} for record in approved_records],
+        "records": record_details,
     }
     return item, details
 
@@ -241,6 +266,94 @@ def get_payroll_rule_set(
     if record.status != "validated" and not current_user.is_superuser:
         raise HTTPException(status_code=404, detail="مجموعة قواعد الأجور غير موجودة")
     return record
+
+
+
+@router.patch("/rules/{rule_set_id}", response_model=PayrollRuleSetRead)
+def update_payroll_rule_draft(
+    rule_set_id: int,
+    payload: PayrollRuleSetCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("hr:write")),
+):
+    record = db.get(PayrollRuleSetRecord, rule_set_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="مجموعة قواعد الأجور غير موجودة")
+    if record.status != "draft":
+        raise HTTPException(status_code=409, detail="لا يمكن تعديل مجموعة معتمدة؛ أنشئ إصداراً جديداً")
+    if payload.organization_id != record.organization_id:
+        raise HTTPException(status_code=422, detail="لا يمكن نقل مجموعة القواعد إلى مؤسسة أخرى")
+    if not current_user.is_superuser and record.organization_id != current_user.organization_id:
+        raise HTTPException(status_code=403, detail="لا يمكنك تعديل قواعد مؤسسة أخرى")
+
+    for field in ("code", "version", "name_ar", "effective_from", "effective_to",
+                  "currency", "calculation_config"):
+        setattr(record, field, getattr(payload, field))
+    record.legal_sources = [source.model_dump(mode="json") for source in payload.legal_sources]
+    db.add(AuditLog(
+        user_id=current_user.id,
+        organization_id=record.organization_id,
+        action="update_draft",
+        entity_type="payroll_rule_set",
+        entity_id=str(record.id),
+        details=f"تعديل مسودة قواعد الأجور {record.code} الإصدار {record.version}",
+    ))
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="رمز المجموعة وإصدارها مستخدمان مسبقاً") from exc
+    db.refresh(record)
+    return record
+
+
+@router.delete("/rules/{rule_set_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_unused_payroll_rule_set(
+    rule_set_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("hr:write")),
+):
+    """Delete a ruleset only when no payroll run has ever referenced it."""
+    record = db.scalar(
+        select(PayrollRuleSetRecord).where(
+            PayrollRuleSetRecord.id == rule_set_id
+        ).with_for_update()
+    )
+    if record is None:
+        raise HTTPException(status_code=404, detail="مجموعة قواعد الأجور غير موجودة")
+    if record.organization_id is None and not current_user.is_superuser:
+        raise HTTPException(status_code=403, detail="حذف مجموعات القواعد العامة متاح للمشرف الأعلى فقط")
+    if not current_user.is_superuser and record.organization_id != current_user.organization_id:
+        raise HTTPException(status_code=403, detail="لا يمكنك حذف قواعد مؤسسة أخرى")
+
+    used_run_id = db.scalar(
+        select(PayrollRun.id).where(PayrollRun.rule_set_id == record.id).limit(1)
+    )
+    if used_run_id is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="لا يمكن حذف مجموعة القواعد لأنها مرتبطة بتشغيل رواتب. احتفظ بها للسجل التاريخي.",
+        )
+
+    rule_label = f"{record.code} الإصدار {record.version}"
+    db.delete(record)
+    db.add(AuditLog(
+        user_id=current_user.id,
+        organization_id=record.organization_id,
+        action="delete",
+        entity_type="payroll_rule_set",
+        entity_id=str(rule_set_id),
+        details=f"حذف مجموعة قواعد غير مستخدمة: {rule_label}",
+    ))
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="تعذر الحذف لأن مجموعة القواعد أصبحت مرتبطة ببيانات رواتب؛ لم تُحذف.",
+        ) from exc
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/rules/{rule_set_id}/clone-modules", response_model=PayrollRuleSetRead, status_code=status.HTTP_201_CREATED)
@@ -494,6 +607,118 @@ def assign_employee_pay_component(
     return assignment
 
 
+@router.post(
+    "/employees/{employee_id}/components/replace",
+    response_model=EmployeePayComponentRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def replace_employee_pay_component(
+    employee_id: int,
+    payload: EmployeePayComponentCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("hr:write")),
+):
+    """Atomically close overlapping earlier assignments and create the replacement."""
+    employee = db.scalar(
+        select(Employee).where(Employee.id == employee_id).with_for_update()
+    )
+    if employee is None:
+        raise HTTPException(status_code=404, detail="الموظف غير موجود")
+    _ensure_org_access(current_user, employee.organization_id)
+
+    component = db.get(PayComponent, payload.pay_component_id)
+    if component is None or component.organization_id != employee.organization_id:
+        raise HTTPException(status_code=404, detail="عنصر الأجر غير موجود ضمن مؤسسة الموظف")
+    if not component.is_active:
+        raise HTTPException(status_code=409, detail="لا يمكن إسناد عنصر أجر مؤرشف")
+
+    overlap_query = select(EmployeePayComponent).where(
+        EmployeePayComponent.employee_id == employee_id,
+        EmployeePayComponent.pay_component_id == component.id,
+        or_(
+            EmployeePayComponent.effective_to.is_(None),
+            EmployeePayComponent.effective_to >= payload.effective_from,
+        ),
+    )
+    if payload.effective_to is not None:
+        overlap_query = overlap_query.where(
+            EmployeePayComponent.effective_from <= payload.effective_to
+        )
+    overlapping = db.scalars(
+        overlap_query.order_by(EmployeePayComponent.effective_from).with_for_update()
+    ).all()
+
+    # Never silently truncate a later-dated assignment: that requires an explicit correction.
+    if any(item.effective_from >= payload.effective_from for item in overlapping):
+        raise HTTPException(
+            status_code=409,
+            detail="يوجد إسناد يبدأ في تاريخ التغيير أو بعده. راجع التسلسل الزمني قبل الاستبدال.",
+        )
+
+    previous_end = payload.effective_from - timedelta(days=1)
+    for previous in overlapping:
+        previous.effective_to = previous_end
+        db.add(AuditLog(
+            user_id=current_user.id,
+            organization_id=employee.organization_id,
+            action="close",
+            entity_type="employee_pay_component",
+            entity_id=str(previous.id),
+            details=f"إنهاء إسناد {component.code} آلياً ضمن استبدال ذري اعتباراً من {payload.effective_from.isoformat()}",
+        ))
+
+    assignment = EmployeePayComponent(employee_id=employee_id, **payload.model_dump())
+    db.add(assignment)
+    db.flush()
+    db.add(AuditLog(
+        user_id=current_user.id,
+        organization_id=employee.organization_id,
+        action="replace" if overlapping else "assign",
+        entity_type="employee_pay_component",
+        entity_id=str(assignment.id),
+        details=f"إسناد {component.code} للموظف {employee.employee_code} اعتباراً من {payload.effective_from.isoformat()}",
+    ))
+    db.commit()
+    db.refresh(assignment)
+    return assignment
+
+
+@router.patch(
+    "/employees/{employee_id}/components/{assignment_id}/close",
+    response_model=EmployeePayComponentRead,
+)
+def close_employee_pay_component(
+    employee_id: int,
+    assignment_id: int,
+    payload: EmployeePayComponentClose,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("hr:write")),
+):
+    employee = db.get(Employee, employee_id)
+    if employee is None:
+        raise HTTPException(status_code=404, detail="الموظف غير موجود")
+    _ensure_org_access(current_user, employee.organization_id)
+    assignment = db.get(EmployeePayComponent, assignment_id)
+    if assignment is None or assignment.employee_id != employee_id:
+        raise HTTPException(status_code=404, detail="إسناد عنصر الأجر غير موجود")
+    if payload.effective_to < assignment.effective_from:
+        raise HTTPException(status_code=422, detail="تاريخ نهاية الإسناد يسبق تاريخ بدايته")
+    if assignment.effective_to is not None and payload.effective_to > assignment.effective_to:
+        raise HTTPException(status_code=422, detail="لا يمكن تمديد إسناد مغلق من هذه العملية")
+    assignment.effective_to = payload.effective_to
+    db.add(AuditLog(
+        user_id=current_user.id,
+        organization_id=employee.organization_id,
+        action="close",
+        entity_type="employee_pay_component",
+        entity_id=str(assignment.id),
+        details=f"إنهاء إسناد عنصر الأجر للموظف {employee.employee_code} بتاريخ {payload.effective_to.isoformat()}",
+    ))
+    db.commit()
+    db.refresh(assignment)
+    return assignment
+
+
 @router.get(
     "/employees/{employee_id}/components",
     response_model=list[EmployeePayComponentRead],
@@ -572,6 +797,31 @@ def _proration_factor(start, end, period_start, period_end, method, rest_weekday
     return numerator / denominator
 
 
+def _absence_deduction_divisor(
+    period_start, period_end, employment_start, employment_end,
+    method, rest_weekdays, holiday_dates=(), working_overrides=(),
+):
+    """Return the employee's payable-day divisor, not the whole month's divisor.
+
+    The base amount has already been prorated for hiring/termination dates.
+    Using the full-month divisor again would under-deduct absences for partial
+    employment periods (for example, a half-month hire).
+    """
+    start = max(period_start, employment_start)
+    end = min(period_end, employment_end)
+    if end < start:
+        return Decimal("0")
+    calendar_days = Decimal((period_end - period_start).days + 1)
+    eligible_calendar_days = Decimal((end - start).days + 1)
+    if method == "calendar_days":
+        return eligible_calendar_days
+    if method == "fixed_30":
+        return Decimal("30") * eligible_calendar_days / calendar_days
+    if method == "scheduled_workdays":
+        return Decimal(_scheduled_workdays(start, end, rest_weekdays, holiday_dates, working_overrides))
+    raise ValueError("طريقة قاسم اقتطاع الغياب غير صالحة")
+
+
 @router.get(
     "/employees/{employee_id}/preview",
     response_model=PayrollPreviewRead,
@@ -642,7 +892,11 @@ def preview_employee_payroll(
             if component.organization_id != employee.organization_id:
                 raise ValueError("تعذر التحقق من عنصر أجر نشط تابع لمؤسسة الموظف")
             overlap_start = max(assignment.effective_from, period_start, employee.hire_date or period_start)
-            overlap_end = min(assignment.effective_to or period_end, period_end)
+            overlap_end = min(
+                assignment.effective_to or period_end,
+                period_end,
+                employee.employment_end_date or period_end,
+            )
             factor = _proration_factor(
                 overlap_start, overlap_end, period_start, period_end,
                 proration_method, rest_weekdays, holiday_dates, working_overrides,
@@ -669,7 +923,7 @@ def preview_employee_payroll(
             AttendanceRecord.work_date >= period_start,
             AttendanceRecord.work_date <= period_end,
         ).order_by(AttendanceRecord.work_date)).all()
-        overtime_item, overtime_details = _calculate_overtime_payment(config, attendance, prorated_by_code, components_by_code, employee.organization_id, db, config.get("absence_deduction_component_code"))
+        overtime_item, overtime_details = _calculate_overtime_payment(config, attendance, prorated_by_code, components_by_code, employee.organization_id, db, config.get("absence_deduction_component_code"), assignments)
         if overtime_item is not None:
             pay_items.append(overtime_item)
             preview_items.append({"component_code": overtime_item.code, "component_name": overtime_item.label, "kind": overtime_item.kind, "amount": overtime_item.amount, "taxable_for_irg": overtime_item.taxable_for_irg, "subject_to_social_security": overtime_item.subject_to_social_security})
@@ -709,12 +963,12 @@ def preview_employee_payroll(
             if absence_code in prorated_by_code:
                 raise ValueError("رمز عنصر اقتطاع الغياب يتعارض مع عنصر أجر مسند")
             divisor_method = config.get("absence_deduction_divisor", "calendar_days")
-            if divisor_method == "calendar_days":
-                divisor = Decimal((period_end - period_start).days + 1)
-            elif divisor_method == "fixed_30":
-                divisor = Decimal("30")
-            else:
-                divisor = Decimal(_scheduled_workdays(period_start, period_end, rest_weekdays, holiday_dates, working_overrides))
+            divisor = _absence_deduction_divisor(
+                period_start, period_end,
+                employee.hire_date or period_start,
+                employee.employment_end_date or period_end,
+                divisor_method, rest_weekdays, holiday_dates, working_overrides,
+            )
             if divisor <= 0 or unpaid_absence_days > divisor:
                 raise ValueError("عدد أيام الغياب غير متوافق مع أساس الاقتطاع")
             amount = (prorated_by_code[base_code] * unpaid_absence_days / divisor).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
@@ -741,6 +995,19 @@ def preview_employee_payroll(
     except (ValueError, KeyError, TypeError) as exc:
         raise HTTPException(status_code=422, detail=f"تعذر حساب الراتب: {exc}") from exc
 
+    attendance_summary = {
+        "records_count": len(attendance),
+        "worked_hours": sum((record.worked_hours for record in attendance), Decimal("0")),
+        "approved_overtime_hours": sum((record.overtime_hours for record in attendance if record.overtime_approved), Decimal("0")),
+        "pending_overtime_hours": sum((record.overtime_hours for record in attendance if not record.overtime_approved), Decimal("0")),
+        "late_minutes": sum(record.late_minutes for record in attendance),
+        "early_leave_minutes": sum(record.early_leave_minutes for record in attendance),
+        "paid_absence_days": sum((record.absence_days for record in attendance if record.is_paid_absence), Decimal("0")),
+        "unpaid_absence_days": unpaid_absence_days,
+        "approved_paid_leaves_count": sum(1 for leave in approved_leaves if leave.is_paid),
+        "approved_unpaid_leaves_count": len(unpaid_leaves),
+    }
+
     return {
         "employee_id": employee.id,
         "employee_code": employee.employee_code,
@@ -752,6 +1019,7 @@ def preview_employee_payroll(
         "rules_version": result.rules_version,
         "currency": rules_record.currency,
         "items": preview_items,
+        "attendance_summary": attendance_summary,
         **{
             field: getattr(result, field)
             for field in (
