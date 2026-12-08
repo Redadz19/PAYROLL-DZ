@@ -138,7 +138,7 @@ export default function Employees({ token, profile, apiRequest }) {
     setSalaryComponents([]);
     setSalaryAmount("");
     setSalaryNotes("");
-    setSalaryStart(employee.hire_date || new Date().toISOString().slice(0, 10));
+    setSalaryStart(employee.hire_date || localDateValue(new Date()));
     setSalaryComponentId("");
     setShowNewComponent(false);
     setError(""); setNotice("");
@@ -243,7 +243,7 @@ export default function Employees({ token, profile, apiRequest }) {
   }
 
   async function closeSalaryAssignment(assignment) {
-    const endDate = window.prompt("أدخل آخر يوم يسري فيه هذا الأجر (YYYY-MM-DD):", new Date().toISOString().slice(0, 10));
+    const endDate = window.prompt("أدخل آخر يوم يسري فيه هذا الأجر (YYYY-MM-DD):", localDateValue(new Date()));
     if (!endDate) return;
     setSalaryBusy(true); setError(""); setNotice("");
     try {
