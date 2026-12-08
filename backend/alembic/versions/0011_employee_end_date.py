@@ -12,8 +12,14 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.add_column("employees", sa.Column("employment_end_date", sa.Date(), nullable=True))
+    # The initial baseline creates mapped columns dynamically for fresh databases.
+    # Existing installations already at 0010 still need this additive migration.
+    columns = {column["name"] for column in sa.inspect(op.get_bind()).get_columns("employees")}
+    if "employment_end_date" not in columns:
+        op.add_column("employees", sa.Column("employment_end_date", sa.Date(), nullable=True))
 
 
 def downgrade() -> None:
-    op.drop_column("employees", "employment_end_date")
+    columns = {column["name"] for column in sa.inspect(op.get_bind()).get_columns("employees")}
+    if "employment_end_date" in columns:
+        op.drop_column("employees", "employment_end_date")
