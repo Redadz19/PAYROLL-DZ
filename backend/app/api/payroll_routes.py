@@ -243,6 +243,45 @@ def get_payroll_rule_set(
     return record
 
 
+
+@router.patch("/rules/{rule_set_id}", response_model=PayrollRuleSetRead)
+def update_payroll_rule_draft(
+    rule_set_id: int,
+    payload: PayrollRuleSetCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("hr:write")),
+):
+    record = db.get(PayrollRuleSetRecord, rule_set_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="مجموعة قواعد الأجور غير موجودة")
+    if record.status != "draft":
+        raise HTTPException(status_code=409, detail="لا يمكن تعديل مجموعة معتمدة؛ أنشئ إصداراً جديداً")
+    if payload.organization_id != record.organization_id:
+        raise HTTPException(status_code=422, detail="لا يمكن نقل مجموعة القواعد إلى مؤسسة أخرى")
+    if not current_user.is_superuser and record.organization_id != current_user.organization_id:
+        raise HTTPException(status_code=403, detail="لا يمكنك تعديل قواعد مؤسسة أخرى")
+
+    for field in ("code", "version", "name_ar", "effective_from", "effective_to",
+                  "currency", "calculation_config"):
+        setattr(record, field, getattr(payload, field))
+    record.legal_sources = [source.model_dump(mode="json") for source in payload.legal_sources]
+    db.add(AuditLog(
+        user_id=current_user.id,
+        organization_id=record.organization_id,
+        action="update_draft",
+        entity_type="payroll_rule_set",
+        entity_id=str(record.id),
+        details=f"تعديل مسودة قواعد الأجور {record.code} الإصدار {record.version}",
+    ))
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="رمز المجموعة وإصدارها مستخدمان مسبقاً") from exc
+    db.refresh(record)
+    return record
+
+
 @router.post("/rules/{rule_set_id}/clone-modules", response_model=PayrollRuleSetRead, status_code=status.HTTP_201_CREATED)
 def clone_payroll_rule_modules(
     rule_set_id: int,
