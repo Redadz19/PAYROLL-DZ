@@ -155,7 +155,7 @@ export default function PayrollRules({ token, profile, apiRequest }) {
       {!canWrite && <div className="payroll-alert">ليس لديك صلاحية إنشاء مجموعات القواعد.</div>}
       {canWrite && <form onSubmit={createDraft}>
         <div className="payroll-controls">
-          {profile.is_superuser && <label>المؤسسة<select value={form.organization_id} onChange={e=>set("organization_id",e.target.value)}><option value="">قواعد عامة</option>{organizations.map(o=><option key={o.id} value={o.id}>{o.legal_name}</option>)}</select></label>}
+          {profile.is_superuser && <label>المؤسسة<select value={form.organization_id} disabled={Boolean(editingId)} onChange={e=>set("organization_id",e.target.value)}><option value="">قواعد عامة</option>{organizations.map(o=><option key={o.id} value={o.id}>{o.legal_name}</option>)}</select></label>}
           <label>رمز المجموعة<input required minLength="2" maxLength="60" value={form.code} onChange={e=>set("code",e.target.value)}/></label>
           <label>اسم المجموعة<input required value={form.name_ar} onChange={e=>set("name_ar",e.target.value)}/></label>
           <label>الإصدار<input required value={form.version} onChange={e=>set("version",e.target.value)}/></label>
@@ -201,7 +201,7 @@ export default function PayrollRules({ token, profile, apiRequest }) {
     <section className="payroll-panel">
       <div className="payroll-panel-head"><div><FileText/><span><b>المجموعات والإصدارات</b><small>المسودات لا تستخدم في حساب الرواتب.</small></span></div></div>
       <div className="payroll-table-wrap"><table className="payroll-table"><thead><tr><th>المجموعة</th><th>الإصدار</th><th>السريان</th><th>الحالة</th><th>CNAS</th><th>IRG</th><th>الإجراء</th></tr></thead><tbody>
-        {rules.map(r=><tr key={r.id}><td><b>{r.name_ar}</b><small>{r.code} · #{r.id}</small></td><td>{r.version}</td><td>{r.effective_from} إلى {r.effective_to || "مفتوح"}</td><td>{r.status==="validated"?"معتمدة":"مسودة"}</td><td>{r.calculation_config?.enable_social_security===false?"معطل":"مفعل"}</td><td>{r.calculation_config?.enable_income_tax===false?"معطل":"مفعل"}</td><td><div className="payroll-actions">{r.status==="draft" && canWrite && <button className="secondary-action" onClick={()=>editDraft(r)} disabled={busy}><Pencil size={14}/> تعديل</button>}{r.status==="draft" && profile.is_superuser && <button className="primary-action" onClick={()=>approve(r)} disabled={busy}><CheckCircle2 size={14}/> مراجعة واعتماد</button>}{r.status!=="draft" && "—"}</div></td></tr>)}
+        {rules.map(r=><tr key={r.id}><td><b>{r.name_ar}</b><small>{r.code} · #{r.id}</small></td><td>{r.version}</td><td>{r.effective_from} إلى {r.effective_to || "مفتوح"}</td><td>{r.status==="validated"?"معتمدة":"مسودة"}</td><td>{r.calculation_config?.enable_social_security===false?"معطل":"مفعل"}</td><td>{r.calculation_config?.enable_income_tax===false?"معطل":"مفعل"}</td><td><div className="payroll-actions">{r.status==="draft" && canWrite && (profile.is_superuser || r.organization_id===profile.organization_id) && <button className="secondary-action" onClick={()=>editDraft(r)} disabled={busy}><Pencil size={14}/> تعديل</button>}{r.status==="draft" && profile.is_superuser && <button className="primary-action" onClick={()=>approve(r)} disabled={busy}><CheckCircle2 size={14}/> مراجعة واعتماد</button>}{r.status!=="draft" && "—"}</div></td></tr>)}
         {!rules.length && <tr><td colSpan={7} className="table-empty">لا توجد مجموعات قواعد مسجلة لهذه المؤسسة.</td></tr>}
       </tbody></table></div>
     </section>
