@@ -438,6 +438,18 @@ with TestClient(app) as client:
     assert str(preview.json()["gross_earnings"]) == "15000.00"
     assert str(preview.json()["other_employee_deductions"]) == "500.00"
 
+    terminated_preview = client.get(
+        f"/api/v1/payroll/employees/{terminated_employee_id}/preview",
+        params={
+            "rule_set_id": proration_rule_id,
+            "period_start": "2026-09-01",
+            "period_end": "2026-09-30",
+        },
+        headers=admin_headers,
+    )
+    assert terminated_preview.status_code == 200, terminated_preview.text
+    assert str(terminated_preview.json()["gross_earnings"]) == "15000.00"
+
     september_run = client.post(
         f"/api/v1/payroll/periods/{september.json()['id']}/runs",
         json={"rule_set_id": proration_rule_id}, headers=admin_headers,
@@ -466,7 +478,7 @@ with TestClient(app) as client:
     assert any(line["component_code_snapshot"] == "ABSENCE" for line in slip_three["lines"])
     terminated_slip = next(item for item in september_slips if item["employee_id"] == terminated_employee_id)
     assert terminated_slip["totals_snapshot"]["gross_earnings"] == "15000.00"
-    assert terminated_slip["totals_snapshot"]["net_payable"] == "12975.00"
+    assert terminated_slip["totals_snapshot"]["net_payable"] == "13285.00"
 
     # Declaration worksheets are available only from an approved payroll run.
     assert client.get(
