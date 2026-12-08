@@ -345,7 +345,7 @@ def calculate_payroll_run(
                 AttendanceRecord.work_date >= period.period_start,
                 AttendanceRecord.work_date <= period.period_end,
             ).order_by(AttendanceRecord.work_date)).all()
-            overtime_item, overtime_details = _calculate_overtime_payment(config, attendance, prorated_by_code, components_by_code, employee.organization_id, db, absence_code)
+            overtime_item, overtime_details = _calculate_overtime_payment(config, attendance, prorated_by_code, components_by_code, employee.organization_id, db, absence_code, assigned)
             if overtime_item is not None:
                 pay_items.append(overtime_item)
                 line_rows.append((overtime_item.code, overtime_item.label, overtime_item.kind, overtime_item.amount, overtime_item.taxable_for_irg, overtime_item.subject_to_social_security))
