@@ -481,6 +481,28 @@ with TestClient(app) as client:
     assert terminated_slip["totals_snapshot"]["gross_earnings"] == "15000.00"
     assert terminated_slip["totals_snapshot"]["net_payable"] == "13285.00"
 
+    # Overtime after a mid-month hire uses the full monthly base effective on the overtime date,
+    # not the already-prorated half-month salary.
+    midmonth_overtime = client.post(
+        "/api/v1/attendance/records", headers=admin_headers,
+        json={"employee_id": employee_three_id, "work_date": "2026-09-24",
+              "status": "present", "worked_hours": "8", "overtime_hours": "2", "absence_days": "0"},
+    )
+    assert midmonth_overtime.status_code == 201, midmonth_overtime.text
+    overtime_approval = client.post(
+        f"/api/v1/attendance/records/{midmonth_overtime.json()['id']}/approve-overtime",
+        headers=admin_headers,
+    )
+    assert overtime_approval.status_code == 200, overtime_approval.text
+    midmonth_overtime_preview = client.get(
+        f"/api/v1/payroll/employees/{employee_three_id}/preview",
+        params={"rule_set_id": overtime_rule_id, "period_start": "2026-09-01", "period_end": "2026-09-30"},
+        headers=admin_headers,
+    )
+    assert midmonth_overtime_preview.status_code == 200, midmonth_overtime_preview.text
+    overtime_line = next(item for item in midmonth_overtime_preview.json()["items"] if item["component_code"] == "OVERTIME")
+    assert str(overtime_line["amount"]) == "468.75", overtime_line
+
     # Declaration worksheets are available only from an approved payroll run.
     assert client.get(
         f"/api/v1/payroll/runs/{september_run_id}/declarations/social-security",
