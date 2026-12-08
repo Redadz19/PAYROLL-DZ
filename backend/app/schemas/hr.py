@@ -75,6 +75,7 @@ class EmployeeCreate(BaseModel):
     last_name_fr: str | None = Field(default=None, max_length=100)
     date_of_birth: date | None = None
     hire_date: date | None = None
+    employment_end_date: date | None = None
     department_id: int | None = None
     position_id: int | None = None
     email: str | None = None
@@ -96,6 +97,7 @@ class EmployeeRead(ORMModel):
     last_name_fr: str | None
     date_of_birth: date | None
     hire_date: date | None
+    employment_end_date: date | None
     email: str | None
     phone: str | None
     employment_status: str
@@ -136,6 +138,7 @@ class EmployeeUpdate(BaseModel):
     national_id: str | None = Field(default=None, max_length=30)
     date_of_birth: date | None = None
     hire_date: date | None = None
+    employment_end_date: date | None = None
     department_id: int | None = None
     position_id: int | None = None
     email: str | None = Field(default=None, max_length=254)
