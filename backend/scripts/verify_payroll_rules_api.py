@@ -20,6 +20,7 @@ with SessionLocal() as db:
     organization = Organization(legal_name="Payroll Rules API Test")
     db.add(organization)
     db.flush()
+    organization_id = organization.id
     reader_permission = Permission(code="hr:read", description="Read HR and payroll rules")
     reader_role = Role(code="payroll_rules_reader", name_ar="قارئ قواعد الأجور", is_system=True)
     db.add_all([reader_permission, reader_role])
@@ -200,7 +201,7 @@ with TestClient(app) as client:
     # A ruleset used by a payroll run is immutable and cannot be deleted.
     with SessionLocal() as db:
         period = PayrollPeriod(
-            organization_id=organization.id,
+            organization_id=organization_id,
             year=2026,
             month=1,
             period_start=date(2026, 1, 1),
