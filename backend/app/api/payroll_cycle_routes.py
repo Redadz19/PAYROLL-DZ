@@ -255,7 +255,11 @@ def calculate_payroll_run(
         employees = db.scalars(
             select(Employee).where(
                 Employee.organization_id == period.organization_id,
-                Employee.employment_status == "active",
+                ((Employee.employment_status == "active") | (
+                    Employee.employment_status.in_({"terminated", "retired"})
+                    & Employee.employment_end_date.is_not(None)
+                    & (Employee.employment_end_date >= period.period_start)
+                )),
                 (Employee.hire_date.is_(None)) | (Employee.hire_date <= period.period_end),
             ).order_by(Employee.employee_code)
         ).all()
@@ -312,7 +316,11 @@ def calculate_payroll_run(
             components_by_code = {}
             for assignment, component in assigned:
                 overlap_start = max(assignment.effective_from, period.period_start, employee.hire_date or period.period_start)
-                overlap_end = min(assignment.effective_to or period.period_end, period.period_end)
+                overlap_end = min(
+                    assignment.effective_to or period.period_end,
+                    period.period_end,
+                    employee.employment_end_date or period.period_end,
+                )
                 factor = _proration_factor(
                     overlap_start, overlap_end, period.period_start, period.period_end,
                     proration_method, rest_weekdays, holiday_dates, working_overrides,
