@@ -184,24 +184,7 @@ export default function Employees({ token, profile, apiRequest }) {
     setSalaryBusy(true); setError(""); setNotice("");
     try {
       const componentId = Number(salaryComponentId);
-      const nextStart = new Date(`${salaryStart}T00:00:00Z`);
-      nextStart.setUTCDate(nextStart.getUTCDate() - 1);
-      const previousEnd = nextStart.toISOString().slice(0, 10);
-      const assignmentsToClose = salaryAssignments.filter(item =>
-        item.pay_component_id === componentId &&
-        (!item.effective_to || item.effective_to >= salaryStart)
-      );
-      for (const previous of assignmentsToClose) {
-        if (previous.effective_from > previousEnd) {
-          throw new Error("تاريخ بداية الأجر الجديد يتعارض مع إسناد سابق. راجع تواريخ السريان أولاً.");
-        }
-        const closed = await apiRequest(`/payroll/employees/${salaryEmployee.id}/components/${previous.id}/close`, token, {
-          method: "PATCH",
-          body: JSON.stringify({ effective_to: previousEnd })
-        });
-        setSalaryAssignments(rows => rows.map(item => item.id === closed.id ? { ...item, effective_to: previousEnd } : item));
-      }
-      const created = await apiRequest(`/payroll/employees/${salaryEmployee.id}/components`, token, {
+      const created = await apiRequest(`/payroll/employees/${salaryEmployee.id}/components/replace`, token, {
         method: "POST",
         body: JSON.stringify({
           pay_component_id: componentId,
@@ -211,11 +194,10 @@ export default function Employees({ token, profile, apiRequest }) {
           notes: salaryNotes || null
         })
       });
-      setSalaryAssignments(rows => [created, ...rows]);
+      const refreshed = await apiRequest(`/payroll/employees/${salaryEmployee.id}/components`, token);
+      setSalaryAssignments(refreshed);
       setSalaryAmount(""); setSalaryNotes("");
-      setNotice(assignmentsToClose.length
-        ? "تم تحديث الأجر مع حفظ نهاية سريان القيمة السابقة."
-        : "تم إسناد عنصر الأجر إلى الموظف بنجاح.");
+      setNotice("تم تحديث عنصر الأجر في عملية واحدة مع حفظ سجل السريان السابق.");
     } catch (e) { setError(e.message); }
     finally { setSalaryBusy(false); }
   }
