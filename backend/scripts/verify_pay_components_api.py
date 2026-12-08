@@ -223,4 +223,56 @@ with TestClient(app) as client:
     )
     assert next_assigned.status_code == 201, next_assigned.text
 
+    # Replacement is one atomic operation: the prior row is closed and the new row is created together.
+    open_assignment = {
+        "pay_component_id": component_id,
+        "amount": "5200.00",
+        "effective_from": "2026-08-16",
+        "effective_to": None,
+        "notes": "إسناد مستمر للاختبار",
+    }
+    opened = client.post(
+        f"/api/v1/payroll/employees/{employee_id}/components",
+        json=open_assignment,
+        headers=admin_headers,
+    )
+    assert opened.status_code == 201, opened.text
+
+    replacement = {
+        **open_assignment,
+        "amount": "5500.00",
+        "effective_from": "2026-09-01",
+    }
+    replaced = client.post(
+        f"/api/v1/payroll/employees/{employee_id}/components/replace",
+        json=replacement,
+        headers=admin_headers,
+    )
+    assert replaced.status_code == 201, replaced.text
+    assert replaced.json()["amount"] == "5500.00"
+    timeline = client.get(
+        f"/api/v1/payroll/employees/{employee_id}/components",
+        headers=reader_headers,
+    )
+    assert timeline.status_code == 200, timeline.text
+    prior_row = next(item for item in timeline.json() if item["id"] == opened.json()["id"])
+    assert prior_row["effective_to"] == "2026-08-31"
+    current_row = next(item for item in timeline.json() if item["id"] == replaced.json()["id"])
+    assert current_row["effective_from"] == "2026-09-01"
+    assert current_row["effective_to"] is None
+
+    # A backdated replacement must be rejected without changing the later open assignment.
+    rejected_backdate = client.post(
+        f"/api/v1/payroll/employees/{employee_id}/components/replace",
+        json={**replacement, "amount": "6000.00", "effective_from": "2026-08-20"},
+        headers=admin_headers,
+    )
+    assert rejected_backdate.status_code == 409, rejected_backdate.text
+    timeline_after_rejection = client.get(
+        f"/api/v1/payroll/employees/{employee_id}/components",
+        headers=reader_headers,
+    ).json()
+    still_open = next(item for item in timeline_after_rejection if item["id"] == replaced.json()["id"])
+    assert still_open["effective_to"] is None
+
 print("Pay component catalog, tenant isolation, effective dating and payroll preview checks passed.")
