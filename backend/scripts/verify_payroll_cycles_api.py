@@ -286,7 +286,7 @@ with TestClient(app) as client:
             hire_date=date(2026, 9, 16), employment_status="active",
         )
         terminated_employee = Employee(
-            organization_id=org_id, employee_code="CYCLE-004",
+            organization_id=org_id, employee_code="CYCLE-006",
             first_name_ar="موظف", last_name_ar="منتهية خدمته",
             hire_date=date(2025, 1, 1), employment_status="terminated",
             employment_end_date=date(2026, 9, 15),
