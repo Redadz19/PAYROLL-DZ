@@ -772,6 +772,31 @@ def _proration_factor(start, end, period_start, period_end, method, rest_weekday
     return numerator / denominator
 
 
+def _absence_deduction_divisor(
+    period_start, period_end, employment_start, employment_end,
+    method, rest_weekdays, holiday_dates=(), working_overrides=(),
+):
+    """Return the employee's payable-day divisor, not the whole month's divisor.
+
+    The base amount has already been prorated for hiring/termination dates.
+    Using the full-month divisor again would under-deduct absences for partial
+    employment periods (for example, a half-month hire).
+    """
+    start = max(period_start, employment_start)
+    end = min(period_end, employment_end)
+    if end < start:
+        return Decimal("0")
+    calendar_days = Decimal((period_end - period_start).days + 1)
+    eligible_calendar_days = Decimal((end - start).days + 1)
+    if method == "calendar_days":
+        return eligible_calendar_days
+    if method == "fixed_30":
+        return Decimal("30") * eligible_calendar_days / calendar_days
+    if method == "scheduled_workdays":
+        return Decimal(_scheduled_workdays(start, end, rest_weekdays, holiday_dates, working_overrides))
+    raise ValueError("طريقة قاسم اقتطاع الغياب غير صالحة")
+
+
 @router.get(
     "/employees/{employee_id}/preview",
     response_model=PayrollPreviewRead,
@@ -913,12 +938,12 @@ def preview_employee_payroll(
             if absence_code in prorated_by_code:
                 raise ValueError("رمز عنصر اقتطاع الغياب يتعارض مع عنصر أجر مسند")
             divisor_method = config.get("absence_deduction_divisor", "calendar_days")
-            if divisor_method == "calendar_days":
-                divisor = Decimal((period_end - period_start).days + 1)
-            elif divisor_method == "fixed_30":
-                divisor = Decimal("30")
-            else:
-                divisor = Decimal(_scheduled_workdays(period_start, period_end, rest_weekdays, holiday_dates, working_overrides))
+            divisor = _absence_deduction_divisor(
+                period_start, period_end,
+                employee.hire_date or period_start,
+                employee.employment_end_date or period_end,
+                divisor_method, rest_weekdays, holiday_dates, working_overrides,
+            )
             if divisor <= 0 or unpaid_absence_days > divisor:
                 raise ValueError("عدد أيام الغياب غير متوافق مع أساس الاقتطاع")
             amount = (prorated_by_code[base_code] * unpaid_absence_days / divisor).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
