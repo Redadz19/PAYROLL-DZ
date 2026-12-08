@@ -13,7 +13,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.api.auth_dependencies import require_permissions
-from app.api.payroll_routes import _build_engine_rules, _calculate_overtime_payment, _validate_cycle_config
+from app.api.payroll_routes import _absence_deduction_divisor, _build_engine_rules, _calculate_overtime_payment, _validate_cycle_config
 from app.db.models import (
     AttendanceRecord, AuditLog, Employee, EmployeePayComponent, LeaveRequest, Organization, PayComponent, WorkCalendarException,
     PayrollPeriod, PayrollRuleSetRecord, PayrollRun, Payslip, PayslipLine,
@@ -387,14 +387,12 @@ def calculate_payroll_run(
                     raise ValueError(
                         f"لا يوجد عنصر أساس صالح لاقتطاع الغياب للموظف {employee.employee_code}"
                     )
-                if absence_divisor_method == "calendar_days":
-                    divisor = Decimal((period.period_end - period.period_start).days + 1)
-                elif absence_divisor_method == "fixed_30":
-                    divisor = Decimal("30")
-                elif absence_divisor_method == "scheduled_workdays":
-                    divisor = Decimal(_scheduled_days(period.period_start, period.period_end, rest_weekdays, holiday_dates, working_overrides))
-                else:
-                    raise ValueError("absence_deduction_divisor غير صالح")
+                divisor = _absence_deduction_divisor(
+                    period.period_start, period.period_end,
+                    employee.hire_date or period.period_start,
+                    employee.employment_end_date or period.period_end,
+                    absence_divisor_method, rest_weekdays, holiday_dates, working_overrides,
+                )
                 if divisor <= 0 or unpaid_absence_days > divisor:
                     raise ValueError(f"عدد أيام الغياب غير متوافق مع أساس الاقتطاع للموظف {employee.employee_code}")
                 deduction_amount = (
